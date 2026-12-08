@@ -8,11 +8,11 @@ How releases are cut and deployed: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
-- **Paging in 練習**: the 會話 and 讀音 lists load 20 at a time and load more as you scroll, like the card list, with a loading line, 已經到底了 at the end, and 重試 if a page fails. Changing a 讀音 filter starts over from the top, and going back from a drill or passage returns to the same place in the list. `GET /api/reading/counts` gives the filter counts, and 全部封存 now archives every read passage, not only the loaded ones, with 復原 undoing all of them.
+- **Paging in 練習**: the 會話 and 讀音 lists load 20 at a time and load more as you scroll, like the card list, with a loading line, 已經到底了 at the end, and 重試 if a page fails. Changing a 讀音 filter starts over from the top, and going back from a drill or passage returns to the same place in the list. `GET /api/reading/counts` gives the filter counts, and 全部封存 now archives every read passage, not only the loaded ones, with 復原 undoing all of them. (384f148)
 
 ### Changed
 
-- **`GET /api/practice` and `GET /api/reading` are paged**: they take `?cursor=&limit=` (default 20, max 100) and return `{ items, nextCursor }` instead of an array, ordered by `created_at` then `id`. `?queue=YYYY-MM-DD` lists only that day's unopened prepared items, so the 今日 queue no longer depends on the recent window. `/jp-daily` reads the new shape.
+- **`GET /api/practice` and `GET /api/reading` are paged**: they take `?cursor=&limit=` (default 20, max 100) and return `{ items, nextCursor }` instead of an array, ordered by `created_at` then `id`. `?queue=YYYY-MM-DD` lists only that day's unopened prepared items, so the 今日 queue no longer depends on the recent window. `/jp-daily` reads the new shape. (384f148)
 
 ## [0.7.1] - 2026-11-19
 
