@@ -281,6 +281,7 @@ export async function saveReadingCards(env: Env, passage: Passage, indexes: numb
         nuance: [w.note, `出自讀音練習「${passage.title}」`].filter(Boolean).join('\n'),
         politeness: 'neutral',
         category: passage.category,
+        kind: 'word',
         examples: sentence ? [{ ja: sentenceText(sentence), reading: sentenceReading(sentence), zh: sentence.zh }, w.example] : [w.example],
         words: [{ surface: w.lemma, reading: w.reading }],
         correction: null,

@@ -4,7 +4,7 @@
 
 在日本生活用的日文口說助手。看到不懂的日文、想說卻不會說、說了覺得怪，都丟進來，結果會存成一張卡片。再用會話練習、讀音練習和開口複習練習說出口。
 
-**版本 0.7.1** · [更新紀錄](CHANGELOG.md) · [發版流程](docs/RELEASING.md)
+**版本 0.8.0** · [更新紀錄](CHANGELOG.md) · [發版流程](docs/RELEASING.md)
 
 App 介面和說明都是繁體中文，寫給 JLPT N1 左右的台灣前端工程師。想改成自己的需求，提示詞在 [worker/lib/ai.ts](worker/lib/ai.ts)。
 
@@ -17,7 +17,7 @@ iPhone PWA，底下四個分頁。設定（token、每天新卡片數、淺色�
 | **查詢** | 選一種模式，打字或說話，結果存成卡片。**查詞**：看不懂的日文 → 意思、語感、例句。**我想說**：中文 → 自然的口語日文。**幫我改**：你的日文 → 自然講法，以及為什麼原本怪怪的。 |
 | **練習** | 上方切換兩個子分頁。**會話**：工作與生活的短情境對話，用日文回答，邊聊邊幫你改。**讀音**：不看假名唸一段漢字短文，再顯示讀音，點選唸錯的字。 |
 | **複習** | 「開口」的間隔重複複習：看題目、先說出日文，再看答案自評。 |
-| **卡片** | 所有卡片依分類整理、可搜尋。每張卡都有字典重音高低線（不是 AI 猜的）、神經語音示範音，以及 **🎙 錄音比對**，把自己的音高跟字典比較。 |
+| **卡片** | 所有卡片分成「我問的」和「練習」（練習存下的），可依分類或「單詞」篩選、可搜尋。每張卡都有字典重音高低線（不是 AI 猜的）、神經語音示範音，以及 **🎙 錄音比對**，把自己的音高跟字典比較。 |
 
 卡片也可以從 App 外面進來：分享選單裡的 **iOS 捷徑**、Claude Code 的 **`/jp` skill**、Claude App 的 **MCP connector**。
 
@@ -70,6 +70,7 @@ iPhone PWA，底下四個分頁。設定（token、每天新卡片數、淺色�
 - **邊產生邊顯示**：送出後約 1 秒就開始出現答案（OpenAI 串流）。
 - **打字或說話**：按麥克風用說的（`gpt-4o-transcribe`）。可以加情境（「在沙龍跟設計師說」），語氣會更貼切。
 - **自動分類**：卡片會歸到 食、工作・會議、美容・沙龍…，在「卡片」可以搜尋。
+- **單詞標籤**：日文是單一個詞（不是片語或句子）的卡片會標上「單詞」，在「卡片」可以只看單詞。
 
 ### 練習 → 會話
 
@@ -265,7 +266,7 @@ ln -s "$PWD/skills/jp-daily" ~/.claude/skills/jp-daily   # 安裝一次
 Worker 在 `/mcp/<MCP_TOKEN>` 提供一個 MCP server（Streamable HTTP，無狀態），有兩個工具：
 
 - `save_card`：Claude 照 App 的規則寫好卡片後存進來，伺服器補重音（來源標為 `claude-app`）
-- `list_cards`：讀最近存的卡片，可依分類或文字篩選
+- `list_cards`：讀最近存的卡片，可依分類、分組（我問的／練習）、只看單詞或文字篩選
 
 claude.ai 的自訂 connector 只能填網址，所以密鑰放在路徑裡；網址錯誤一律回 404。
 
@@ -287,7 +288,7 @@ npx @modelcontextprotocol/inspector --cli "$MCP_URL" --transport http --method t
 | 方法 | 路徑 | 說明 |
 |---|---|---|
 | POST | `/api/ask` | `{ mode, text, context?, source? }` → 卡片；`?format=text` 回純文字（給捷徑用）；`?stream=1` 用 SSE 串流 |
-| GET | `/api/cards?category=&q=&cursor=&limit=` | 卡片列表，新的在前：`{ cards, nextCursor }`。把 `nextCursor` 當 `cursor` 帶回去拿下一頁（最後一頁為 `null`）；`limit` 預設 30、最多 100 |
+| GET | `/api/cards?category=&group=&kind=&q=&cursor=&limit=` | 卡片列表，新的在前：`{ cards, nextCursor }`。`group=asked`（自己問的）或 `practice`（來源 `practice` 或 `reading`）；`kind=word` 只看單詞。把 `nextCursor` 當 `cursor` 帶回去拿下一頁（最後一頁為 `null`）；`limit` 預設 30、最多 100 |
 | POST | `/api/cards` | `{ mode, input, source?, draft }` 直接存一張已寫好的卡片（不呼叫 AI，給 `/jp` skill 用）；同樣支援 `?format=text` |
 | GET / DELETE | `/api/cards/:id` | 單張卡片 |
 | GET | `/api/practice?cursor=&limit=` | 會話練習，新的在前，一次一頁（`limit` 預設 20，最多 100）→ `{ items, nextCursor }`。把 `nextCursor` 當 `cursor` 傳回去拿下一頁；`?queue=YYYY-MM-DD` 只列那天還沒打開的備好題目 |

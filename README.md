@@ -4,7 +4,7 @@
 
 A Japanese speaking coach for daily life in Japan. Japanese you don't understand, something you want to say but can't, or something you said that felt off: send it in and it becomes a flashcard. Then practise speaking with drills, reading passages and spoken review.
 
-**Version 0.7.1** · [Changelog](CHANGELOG.md) · [How releases work](docs/RELEASING.md)
+**Version 0.8.0** · [Changelog](CHANGELOG.md) · [How releases work](docs/RELEASING.md)
 
 The app UI and explanations are in Traditional Chinese, written for a Taiwanese front-end engineer around JLPT N1. The prompts are in [worker/lib/ai.ts](worker/lib/ai.ts) if you want to adapt them.
 
@@ -17,7 +17,7 @@ The app is an iPhone PWA with four tabs. Settings (your token, new cards per day
 | **查詢** (Ask) | Type or say something in one of three modes. Each answer is saved as a card. **查詞** (Look up): unfamiliar Japanese → meaning, nuance, examples. **我想說** (Say it): Chinese → natural spoken Japanese. **幫我改** (Fix it): your Japanese → the natural way to say it, and why. |
 | **練習** (Practice) | Two sub-tabs. **會話** (Conversation): short work and daily-life role-plays you answer in Japanese, corrected as you go. **讀音** (Reading): read a kanji passage aloud without furigana, then reveal the readings and mark the words you misread. |
 | **複習** (Review) | Spaced-repetition review for *speaking*: see the prompt, say the Japanese out loud, then reveal the card and rate yourself. |
-| **卡片** (Cards) | All your cards by category, searchable. Every card has dictionary pitch-accent lines (not guessed by AI), neural-voice audio, and **🎙 錄音比對** to compare your own pitch with the dictionary. |
+| **卡片** (Cards) | All your cards, split into 我問的 (what you asked) and 練習 (saved from practice), filterable by category or 單詞 (single words), searchable. Every card has dictionary pitch-accent lines (not guessed by AI), neural-voice audio, and **🎙 錄音比對** to compare your own pitch with the dictionary. |
 
 Cards also come in from outside the app: an **iOS Shortcut** in the share sheet, the **`/jp` skill** in Claude Code, and an **MCP connector** for the Claude apps.
 
@@ -70,6 +70,7 @@ Cards also come in from outside the app: an **iOS Shortcut** in the share sheet,
 - **Streams as it writes**: the answer starts appearing about 1 second after you send (OpenAI streaming).
 - **Voice or text**: tap the mic to speak instead of typing (`gpt-4o-transcribe`). Add an optional situation (「在沙龍跟設計師說」) for a better register.
 - **Auto category**: cards are filed as 食, 工作・會議, 美容・沙龍, … and searchable in 卡片.
+- **單詞 label**: a card whose Japanese is a single word or term (not a phrase or sentence) gets a 單詞 badge, with a filter in 卡片.
 
 ### 練習 → 會話 (Conversation practice)
 
@@ -267,7 +268,7 @@ It saves to production (`APP_URL`, `APP_TOKEN` in `.prod.vars`), which needs a r
 The Worker serves an MCP server at `/mcp/<MCP_TOKEN>` (Streamable HTTP, stateless) with two tools:
 
 - `save_card`: Claude writes the card following the app's rules and saves it; the server adds accents (source `claude-app`)
-- `list_cards`: reads recently saved cards, optionally filtered by category or text
+- `list_cards`: reads recently saved cards, optionally filtered by category, group (asked or practice), single words only, or text
 
 claude.ai custom connectors only take a URL, so the secret lives in the path; any wrong URL returns 404.
 
@@ -290,7 +291,7 @@ Every route needs `Authorization: Bearer <APP_TOKEN>`.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/ask` | `{ mode, text, context?, source? }` → card; `?format=text` returns plain text (for Shortcuts); `?stream=1` streams over SSE |
-| GET | `/api/cards?category=&q=&cursor=&limit=` | List cards, newest first: `{ cards, nextCursor }`. Pass `nextCursor` back as `cursor` for the next page (`null` on the last page); `limit` defaults to 30, max 100 |
+| GET | `/api/cards?category=&group=&kind=&q=&cursor=&limit=` | List cards, newest first: `{ cards, nextCursor }`. `group=asked` (your own questions) or `practice` (source `practice` or `reading`); `kind=word` for single words. Pass `nextCursor` back as `cursor` for the next page (`null` on the last page); `limit` defaults to 30, max 100 |
 | POST | `/api/cards` | `{ mode, input, source?, draft }` saves an already-written card without calling the AI (used by `/jp`); also supports `?format=text` |
 | GET / DELETE | `/api/cards/:id` | One card |
 | GET | `/api/practice?cursor=&limit=` | Conversation drills, newest first, a page at a time (`limit` default 20, max 100) → `{ items, nextCursor }`. Pass `nextCursor` back as `cursor` for the next page; `?queue=YYYY-MM-DD` lists only that day's unopened prepared drills |

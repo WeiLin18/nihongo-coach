@@ -7,6 +7,8 @@ import { streamSSE } from 'hono/streaming'
 import { cardToText } from '../shared/format'
 import { PageQuery } from '../shared/page'
 import {
+  CARD_GROUPS,
+  CARD_KINDS,
   AskRequest,
   PracticeTurnRequest,
   ReviewRequest,
@@ -93,9 +95,18 @@ app.post('/cards', async (c) => {
 })
 
 app.get('/cards', async (c) => {
-  const { category, q, cursor } = c.req.query()
+  const { category, q, cursor, group, kind } = c.req.query()
   const limit = Math.min(Math.max(Number(c.req.query('limit')) || 30, 1), 100)
-  return c.json(await listCards(c.env, { category, q, cursor, limit }))
+  return c.json(
+    await listCards(c.env, {
+      category,
+      q,
+      cursor,
+      limit,
+      group: CARD_GROUPS.find((g) => g === group),
+      kind: CARD_KINDS.find((k) => k === kind),
+    }),
+  )
 })
 
 app.get('/cards/:id', async (c) => {

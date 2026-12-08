@@ -5,6 +5,9 @@ import { SpeakButton } from './SpeakButton'
 
 const POLITENESS = { casual: '口語・朋友', neutral: '一般', polite: '丁寧語', keigo: '敬語' }
 
+// Marks a card whose `ja` is a single word or term rather than a phrase or sentence.
+export const KindBadge = () => <span className="shrink-0 rounded bg-sky-50 px-2 py-0.5 text-xs font-normal text-sky-700">單詞</span>
+
 // Also renders a card that is still being generated: fields appear as they stream in,
 // and the speak buttons and accents show up once the saved card (with an id) arrives.
 export function CardView({ card }: { card: Partial<Card> }) {
@@ -19,6 +22,7 @@ export function CardView({ card }: { card: Partial<Card> }) {
         </div>
         <p className="text-gray-500">{card.reading}</p>
         <div className="mt-2 flex flex-wrap gap-2 text-xs">
+          {card.kind === 'word' && <KindBadge />}
           {card.category && <span className="rounded bg-rose-50 px-2 py-0.5 text-rose-700">{card.category}</span>}
           {card.politeness && POLITENESS[card.politeness] && (
             <span className="rounded bg-gray-100 px-2 py-0.5">{POLITENESS[card.politeness]}</span>
