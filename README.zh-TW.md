@@ -120,6 +120,7 @@ Prompt 在 [worker/lib/practice.ts](worker/lib/practice.ts)，模型由 `wrangle
 - **電腦上走訂閱額度**：Claude Code 的 [`/jp` skill](#電腦上用訂閱額度jp-skill) 直接寫卡片存進 App，不花 API 費用。
 - **每天早上有新題目**：[`/jp-daily` skill](#每天自動備題jp-daily-skill) 備好一篇新聞短文、一篇工作短文和 1–2 題會話，App 裡標上「今日」。
 - **手機 Claude App**：[MCP connector](#手機-claude-appmcp-connector) 讓 Claude 在任何對話裡存卡片。
+- **朋友**：用各自的 token [邀請朋友](#邀請朋友)。他們的卡片、練習、複習和你的分開，AI 費用由他們自己付。
 
 ## 架構
 
@@ -218,6 +219,37 @@ R2（示範音快取）是選用的：先在 Cloudflare 後台開通 R2，執行
 
 iPhone Safari 打開部署網址 → 分享 → 加入主畫面。接著照 [docs/ios-shortcuts.md](docs/ios-shortcuts.md) 設定捷徑。
 
+## 邀請朋友
+
+每個人有自己的帳號：卡片、會話、讀音短文和複習進度各自分開，誰也讀不到、改不了別人的資料。沒有註冊頁，由你產生 token 再傳給對方。
+
+```bash
+npm run user:add -- alice --remote --profile "JLPT N3, designer in Osaka, from Taiwan"
+```
+
+指令會印出兩個 token，**只顯示這一次**（資料庫只存 SHA-256）：一個 App token、一個 MCP token。用私人管道傳給朋友。不加 `--remote` 是寫進本機開發資料庫，`--demo` 是 demo 資料庫。
+
+朋友要做的事：
+
+1. 打開 App，在「設定」貼上 App token。頁面會顯示目前登入的帳號；貼上另一個 token 就是切換帳號。
+2. 在同一頁貼上**自己的 OpenAI API key**。朋友不會用到你的 OpenAI key：他們做的每張卡片、每段會話、每篇短文和語音輸入，都算在他們自己的 OpenAI 帳戶。key 只存在他們的瀏覽器，AI 請求時才送出；Worker 只轉送給 OpenAI，不儲存也不寫進 log。沒貼 key 也能看卡片、複習，以及透過 MCP 存卡。
+3. 想用的話，加上 MCP connector：`https://<host>/mcp/<他們的 MCP token>`。
+
+要告訴朋友、你自己也要知道的事：
+
+- **他們的資料存在你的資料庫**，你看得到（`wrangler d1`、備份）。他們的 OpenAI key 會經過你的 Worker，等於信任你。
+- `--profile` 是一句學習者描述（程度、工作、住哪）。AI 提示詞會用它取代內建的站主描述。解說語言對所有人都是繁體中文。
+- 🔊 語音用你的 Azure Speech key（免費的 F0 不會產生帳單）。`/jp-daily` 的預備內容只有站主能用。
+- 有請求頻率限制：每個帳號每分鐘 120 次，token 錯誤每個 IP 每分鐘 10 次。
+
+```bash
+npm run user:list -- --remote            # 名稱、狀態、卡片數
+npm run user:disable -- alice --remote   # token 立刻失效，資料保留
+node scripts/users.ts enable alice --remote
+```
+
+你自己的 `APP_TOKEN` 和 `MCP_TOKEN` 照舊可用；站主在 `users` 表裡沒有資料列。
+
 ## 電腦上用訂閱額度：`/jp` skill
 
 在電腦上用 Claude Code 或 Codex 時，可以用訂閱額度產生卡片，不花 API 費用，卡片一樣存進 App、手機上看得到。
@@ -269,7 +301,7 @@ ln -s "$PWD/skills/jp-daily" ~/.claude/skills/jp-daily   # 安裝一次
 
 ## 手機 Claude App：MCP connector
 
-Worker 在 `/mcp/<MCP_TOKEN>` 提供一個 MCP server（Streamable HTTP，無狀態），有兩個工具：
+Worker 在 `/mcp/<MCP_TOKEN>`（受邀朋友用自己的 MCP token）提供一個 MCP server（Streamable HTTP，無狀態），有兩個工具：
 
 - `save_card`：Claude 照 App 的規則寫好卡片後存進來，伺服器補重音（來源標為 `claude-app`，加 `?source=chatgpt` 時標為 `chatgpt`）
 - `list_cards`：讀最近存的卡片，可依分類、分組（我問的／練習）、只看單詞或文字篩選
@@ -298,7 +330,7 @@ ChatGPT 個人方案（Plus、Pro）不能接會寫入資料的自訂 MCP server
 
 ## API
 
-所有路由都要 `Authorization: Bearer <APP_TOKEN>`。
+所有路由都要 `Authorization: Bearer <token>`：站主的 `APP_TOKEN`，或[受邀朋友](#邀請朋友)的 token。每個帳號只看得到自己的資料。朋友呼叫 AI 路由還要在 `X-OpenAI-Key` 帶自己的 OpenAI key（沒帶回 403）；`/practice/prepared` 和 `/reading/prepared` 只有站主能用。`GET /api/me` 回 `{ id, name, role, needsOpenAiKey }`。
 
 | 方法 | 路徑 | 說明 |
 |---|---|---|

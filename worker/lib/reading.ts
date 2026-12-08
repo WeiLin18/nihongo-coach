@@ -17,11 +17,13 @@ import type { Page, PageQuery } from '../../shared/page'
 import type { CardDraft } from '../../shared/schema'
 import { cards, passages } from '../db/schema'
 import { parseStructured } from './ai'
+import type { AppEnv } from './auth'
 import { saveCard } from './cards'
 import { afterCursor, inQueue, newestFirst, toPage } from './page'
 
-const READING_SYSTEM = `You write short Japanese passages for kanji reading practice.
-The learner is a Taiwanese front-end engineer working in Tokyo, around JLPT N1. They read the passage aloud without furigana first, then check the readings.
+// `profile` is one line about an invited learner; without one it is the owner, described as before.
+const readingSystem = (profile?: string | null) => `You write short Japanese passages for kanji reading practice.
+${profile ? `About the learner: ${profile} Pick words that are hard at their level.` : 'The learner is a Taiwanese front-end engineer working in Tokyo, around JLPT N1.'} They read the passage aloud without furigana first, then check the readings.
 
 Rules:
 - 3-6 sentences, natural modern Japanese as written or spoken by native speakers. No furigana or readings inside the text.
@@ -47,9 +49,11 @@ const SCENES = {
 
 const RECENT = 12
 
+const mine = (env: AppEnv) => eq(passages.userId, env.user.id)
+
 // The previous kind and recent topics/words, so the next passage alternates and does not repeat.
-async function recentPassages(env: Env) {
-  const rows = await drizzle(env.DB).select().from(passages).orderBy(desc(passages.createdAt)).limit(RECENT)
+async function recentPassages(env: AppEnv) {
+  const rows = await drizzle(env.DB).select().from(passages).where(mine(env)).orderBy(desc(passages.createdAt)).limit(RECENT)
   return {
     lastKind: rows[0]?.kind,
     topics: rows.map((r) => r.topic),
@@ -57,7 +61,7 @@ async function recentPassages(env: Env) {
   }
 }
 
-export async function generatePassage(env: Env, requested?: PassageKind): Promise<Passage> {
+export async function generatePassage(env: AppEnv, requested?: PassageKind): Promise<Passage> {
   const recent = await recentPassages(env)
   const kind = requested ?? (recent.lastKind === 'conversation' ? 'news' : 'conversation')
   const scene = Math.random() < 0.5 ? SCENES.work : SCENES.life
@@ -75,7 +79,7 @@ export async function generatePassage(env: Env, requested?: PassageKind): Promis
       env,
       {
         model: env.OPENAI_MODEL_READING,
-        instructions: READING_SYSTEM,
+        instructions: readingSystem(env.user.profile),
         input,
         reasoning: { effort: 'none' },
         text: { format: zodTextFormat(PassageDraft, 'passage') },
@@ -94,7 +98,7 @@ export async function generatePassage(env: Env, requested?: PassageKind): Promis
       }),
     ),
   )
-  const row = { ...NOT_PREPARED, id: crypto.randomUUID(), kind, topic: draft.topic, draft, createdAt: new Date().toISOString() }
+  const row = { ...NOT_PREPARED, id: crypto.randomUUID(), userId: env.user.id, kind, topic: draft.topic, draft, createdAt: new Date().toISOString() }
   await drizzle(env.DB).insert(passages).values(row)
   return { ...toPassage(row), saved: [] }
 }
@@ -103,13 +107,14 @@ const NOT_PREPARED = { source: null, preparedFor: null, dailyKey: null, openedAt
 
 // Saves a passage written elsewhere (the /jp-daily skill), so no API call is made here.
 // The same source + date + slot is saved once: a second save returns the first passage.
-export async function savePreparedPassage(env: Env, req: SavePassageRequest): Promise<{ created: boolean; passage: Passage }> {
+export async function savePreparedPassage(env: AppEnv, req: SavePassageRequest): Promise<{ created: boolean; passage: Passage }> {
   const draft = alignSurfaces(req.draft)
   const dailyKey = `${req.source}:${req.date}:${req.slot}`
   const inserted = await drizzle(env.DB)
     .insert(passages)
     .values({
       id: crypto.randomUUID(),
+      userId: env.user.id,
       kind: req.kind,
       topic: draft.topic,
       draft,
@@ -124,18 +129,18 @@ export async function savePreparedPassage(env: Env, req: SavePassageRequest): Pr
     })
     .onConflictDoNothing({ target: passages.dailyKey })
     .returning({ id: passages.id })
-  const id = inserted[0]?.id ?? (await drizzle(env.DB).select({ id: passages.id }).from(passages).where(eq(passages.dailyKey, dailyKey)).get())?.id
+  const id = inserted[0]?.id ?? (await drizzle(env.DB).select({ id: passages.id }).from(passages).where(and(mine(env), eq(passages.dailyKey, dailyKey))).get())?.id
   const passage = id && (await getPassage(env, id))
   if (!passage) throw new Error('prepared passage not found after saving')
   return { created: inserted.length > 0, passage }
 }
 
 // Takes a prepared passage out of the 今日 queue the first time the learner opens it.
-export async function markPassageOpened(env: Env, id: string) {
+export async function markPassageOpened(env: AppEnv, id: string) {
   await drizzle(env.DB)
     .update(passages)
     .set({ openedAt: new Date().toISOString() })
-    .where(and(eq(passages.id, id), isNull(passages.openedAt)))
+    .where(and(mine(env), eq(passages.id, id), isNull(passages.openedAt)))
 }
 
 type Sentence = PassageDraft['sentences'][number]
@@ -169,19 +174,19 @@ const toPassage = (r: typeof passages.$inferSelect): Omit<Passage, 'saved'> => (
 })
 
 // Words of the passage that already have a reading card, matched by dictionary form.
-async function savedWords(env: Env, words: PassageDraft['words']): Promise<SavedWord[]> {
+async function savedWords(env: AppEnv, words: PassageDraft['words']): Promise<SavedWord[]> {
   const rows = await drizzle(env.DB)
     .select({ id: cards.id, ja: cards.ja })
     .from(cards)
-    .where(and(eq(cards.source, 'reading'), inArray(cards.ja, words.map((w) => w.lemma))))
+    .where(and(eq(cards.userId, env.user.id), eq(cards.source, 'reading'), inArray(cards.ja, words.map((w) => w.lemma))))
   return words.flatMap((w, index) => {
     const card = rows.find((r) => r.ja === w.lemma)
     return card ? [{ index, cardId: card.id }] : []
   })
 }
 
-export async function getPassage(env: Env, id: string): Promise<Passage | null> {
-  const row = await drizzle(env.DB).select().from(passages).where(eq(passages.id, id)).get()
+export async function getPassage(env: AppEnv, id: string): Promise<Passage | null> {
+  const row = await drizzle(env.DB).select().from(passages).where(and(mine(env), eq(passages.id, id))).get()
   if (!row) return null
   const passage = toPassage(row)
   return { ...passage, saved: await savedWords(env, passage.words) }
@@ -198,7 +203,7 @@ const STATUS_FILTERS: Record<PassageStatus | 'default', SQL | undefined> = {
 // Newest first, a page at a time. Without a status, archived passages are left out;
 // `queue` narrows it to the 今日 queue of that date.
 export async function listPassages(
-  env: Env,
+  env: AppEnv,
   { status, cursor, limit, queue }: PageQuery & { status?: PassageStatus },
 ): Promise<Page<PassageSummary>> {
   const rows = await drizzle(env.DB)
@@ -217,14 +222,14 @@ export async function listPassages(
       archivedAt: passages.archivedAt,
     })
     .from(passages)
-    .where(and(STATUS_FILTERS[status ?? 'default'], afterCursor(passages, cursor), inQueue(passages, queue)))
+    .where(and(mine(env), STATUS_FILTERS[status ?? 'default'], afterCursor(passages, cursor), inQueue(passages, queue)))
     .orderBy(...newestFirst(passages))
     .limit(limit + 1)
   return toPage(rows, limit)
 }
 
 // How many passages each filter of the list holds (the list itself only loads a page at a time).
-export async function countPassages(env: Env): Promise<PassageCounts> {
+export async function countPassages(env: AppEnv): Promise<PassageCounts> {
   const row = await drizzle(env.DB)
     .select({
       unread: sql<number>`coalesce(sum(${passages.readAt} is null and ${passages.archivedAt} is null), 0)`,
@@ -232,12 +237,13 @@ export async function countPassages(env: Env): Promise<PassageCounts> {
       archived: sql<number>`coalesce(sum(${passages.archivedAt} is not null), 0)`,
     })
     .from(passages)
+    .where(mine(env))
     .get()
   return row ?? { unread: 0, read: 0, archived: 0 }
 }
 
 // Marks a passage read/unread and archived/unarchived. Setting a flag that is already set keeps its first time.
-export async function updatePassageState(env: Env, id: string, req: UpdatePassageRequest): Promise<PassageState | null> {
+export async function updatePassageState(env: AppEnv, id: string, req: UpdatePassageRequest): Promise<PassageState | null> {
   const now = new Date().toISOString()
   const set: { readAt?: SQL | null; archivedAt?: SQL | null } = {}
   if (req.read !== undefined) set.readAt = req.read ? sql`coalesce(${passages.readAt}, ${now})` : null
@@ -246,25 +252,25 @@ export async function updatePassageState(env: Env, id: string, req: UpdatePassag
     (await drizzle(env.DB)
       .update(passages)
       .set(set)
-      .where(eq(passages.id, id))
+      .where(and(mine(env), eq(passages.id, id)))
       .returning({ readAt: passages.readAt, archivedAt: passages.archivedAt })
       .get()) ?? null
   )
 }
 
 // Archives every read passage that is not archived yet; returns their ids (so the app can undo).
-export async function archiveReadPassages(env: Env): Promise<string[]> {
+export async function archiveReadPassages(env: AppEnv): Promise<string[]> {
   const rows = await drizzle(env.DB)
     .update(passages)
     .set({ archivedAt: new Date().toISOString() })
-    .where(and(isNotNull(passages.readAt), isNull(passages.archivedAt)))
+    .where(and(mine(env), isNotNull(passages.readAt), isNull(passages.archivedAt)))
     .returning({ id: passages.id })
   return rows.map((r) => r.id)
 }
 
 // Turns misread words into lookup cards, with the passage sentence as the first example.
 // Words that already have a reading card are skipped. Returns every saved word of the passage.
-export async function saveReadingCards(env: Env, passage: Passage, indexes: number[]): Promise<SavedWord[]> {
+export async function saveReadingCards(env: AppEnv, passage: Passage, indexes: number[]): Promise<SavedWord[]> {
   const already = new Set(passage.saved.map((s) => s.index))
   const todo = [...new Set(indexes)].filter((i) => passage.words[i] && !already.has(i))
   const added = await Promise.all(

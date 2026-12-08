@@ -2,10 +2,19 @@ import OpenAI from 'openai'
 import { zodTextFormat } from 'openai/helpers/zod'
 import type { z } from 'zod'
 import { CardDraft, CATEGORIES, type AskRequest, type Mode } from '../../shared/schema'
+import type { AppEnv } from './auth'
 import { nonChineseFields } from './language'
 
-export const SYSTEM = `You are a Japanese speaking coach for a Taiwanese front-end engineer working in Tokyo.
-They are around JLPT N1: they understand most things but their spoken Japanese can sound textbook-like or unnatural.
+// Who the coach is talking to. `profile` is one line about an invited learner (users.profile);
+// without one it is the owner, described as before.
+const learnerIntro = (profile?: string | null) =>
+  profile
+    ? `You are a Japanese speaking coach for this learner: ${profile}
+Their spoken Japanese can sound textbook-like or unnatural.`
+    : `You are a Japanese speaking coach for a Taiwanese front-end engineer working in Tokyo.
+They are around JLPT N1: they understand most things but their spoken Japanese can sound textbook-like or unnatural.`
+
+export const systemPrompt = (profile?: string | null) => `${learnerIntro(profile)}
 Their goal is to communicate smoothly in daily life and at work, with natural, easy-to-remember spoken Japanese.
 
 Rules:
@@ -31,6 +40,17 @@ If the original is already natural, keep it and say so in \`correction.why\`.`,
 
 export class RefusalError extends Error {}
 
+// A message the learner can act on when OpenAI turns the request down. A friend calls OpenAI
+// with their own key, so a bad key, an empty balance or a missing model is theirs to fix.
+export function aiErrorMessage(err: unknown): string | null {
+  if (err instanceof RefusalError) return 'AI 拒絕回答這個內容，換個說法試試'
+  if (!(err instanceof OpenAI.APIError)) return null
+  if (err.status === 401) return 'OpenAI API key 無效，請到 ☰ → 設定 檢查'
+  if (err.status === 429) return 'OpenAI 額度不足或請求太頻繁，請檢查 OpenAI 帳戶的餘額與用量上限'
+  if (err.status === 403 || err.status === 404) return '這把 OpenAI API key 不能使用這個模型，請檢查 key 的專案權限'
+  return null
+}
+
 // The input is usually all Japanese, so a last reminder keeps the explanations in Chinese.
 const LANGUAGE_REMINDER = 'Write every explanation field in Traditional Chinese (Taiwan), not Japanese or Korean.'
 
@@ -49,7 +69,7 @@ const cardExplanations = (d: CardDraft) => ({
 
 // Model per mode, from wrangler.jsonc vars so it can be changed without code edits.
 // Reasoning is off: in benchmarks it cut time-to-first-token from ~3s to <1s with no visible quality loss.
-function cardRequest(env: Env, req: AskRequest) {
+function cardRequest(env: AppEnv, req: AskRequest) {
   const models: Record<Mode, string> = {
     lookup: env.OPENAI_MODEL_LOOKUP,
     zh2ja: env.OPENAI_MODEL_ZH2JA,
@@ -57,14 +77,14 @@ function cardRequest(env: Env, req: AskRequest) {
   }
   return {
     model: models[req.mode],
-    instructions: SYSTEM,
+    instructions: systemPrompt(env.user.profile),
     input: buildInput(req),
     reasoning: { effort: 'none' as const },
     text: { format: zodTextFormat(CardDraft, 'card') },
   }
 }
 
-export async function draftCard(env: Env, req: AskRequest): Promise<CardDraft> {
+export async function draftCard(env: AppEnv, req: AskRequest): Promise<CardDraft> {
   return parseStructured(env, cardRequest(env, req), CardDraft, cardExplanations)
 }
 
@@ -90,7 +110,7 @@ async function checkedLanguage<T>(label: string, explanations: Explanations<T> |
 
 // Runs a structured-output request and parses the JSON with `schema`.
 export async function parseStructured<T>(
-  env: Env,
+  env: Pick<Env, 'OPENAI_API_KEY'>,
   body: StructuredRequest,
   schema: z.ZodType<T>,
   explanations?: Explanations<T>,
@@ -98,7 +118,7 @@ export async function parseStructured<T>(
   return checkedLanguage(body.model, explanations, () => parseOnce(env, body, schema))
 }
 
-async function parseOnce<T>(env: Env, body: StructuredRequest, schema: z.ZodType<T>): Promise<T> {
+async function parseOnce<T>(env: Pick<Env, 'OPENAI_API_KEY'>, body: StructuredRequest, schema: z.ZodType<T>): Promise<T> {
   const client = new OpenAI({ apiKey: env.OPENAI_API_KEY })
   const response = await client.responses.create({ ...body, stream: false })
   const refused = response.output.some((o) => o.type === 'message' && o.content.some((c) => c.type === 'refusal'))
@@ -112,13 +132,13 @@ async function parseOnce<T>(env: Env, body: StructuredRequest, schema: z.ZodType
 export type OnDelta = (text: string, restart?: boolean) => Promise<void>
 
 // Same as draftCard, but hands each chunk of the JSON text to onDelta as it is generated.
-export async function streamCard(env: Env, req: AskRequest, onDelta: OnDelta): Promise<CardDraft> {
+export async function streamCard(env: AppEnv, req: AskRequest, onDelta: OnDelta): Promise<CardDraft> {
   return streamParsed(env, cardRequest(env, req), CardDraft, onDelta, cardExplanations)
 }
 
 // Streams a structured-output request and parses the finished JSON with `schema`.
 export async function streamParsed<T>(
-  env: Env,
+  env: Pick<Env, 'OPENAI_API_KEY'>,
   body: StructuredRequest,
   schema: z.ZodType<T>,
   onDelta: OnDelta,
@@ -127,7 +147,7 @@ export async function streamParsed<T>(
   return checkedLanguage(body.model, explanations, (retry) => streamOnce(env, body, schema, onDelta, retry))
 }
 
-async function streamOnce<T>(env: Env, body: StructuredRequest, schema: z.ZodType<T>, onDelta: OnDelta, restart: boolean): Promise<T> {
+async function streamOnce<T>(env: Pick<Env, 'OPENAI_API_KEY'>, body: StructuredRequest, schema: z.ZodType<T>, onDelta: OnDelta, restart: boolean): Promise<T> {
   const client = new OpenAI({ apiKey: env.OPENAI_API_KEY })
   const stream = await client.responses.create({ ...body, stream: true })
   let text = ''

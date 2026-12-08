@@ -45,7 +45,7 @@ After `1.0.0`, a breaking API change (the routes used by the iOS Shortcuts, `/jp
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request and on pushes to `main` and `release/**`. Run the same checks locally with:
 
 ```bash
-npm run check   # = lint, tsc -b + vite build, scripts/check-pitch.ts, scripts/check-migrations.ts
+npm run check   # = lint, tsc -b + vite build, scripts/check-pitch.ts, scripts/check-migrations.ts, scripts/check-isolation.ts
 ```
 
 CI uses no secrets, so it also runs safely on pull requests from forks.

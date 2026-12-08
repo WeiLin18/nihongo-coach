@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/d1'
 import { guessKind, PRACTICE_SOURCES, type Card, type CardGroup, type CardKind, type SaveCardRequest } from '../../shared/schema'
 import { cards } from '../db/schema'
 import { lookupAccents } from './accent'
+import type { AppEnv } from './auth'
 
 type Row = typeof cards.$inferSelect
 
@@ -17,12 +18,13 @@ export const toCard = (r: Row): Card => ({
   createdAt: r.createdAt,
 })
 
-export async function saveCard(env: Env, input: SaveCardRequest): Promise<Card> {
+export async function saveCard(env: AppEnv, input: SaveCardRequest): Promise<Card> {
   const source = input.source ?? null
   const kind = input.draft.kind ?? guessKind(input.mode, source, input.draft)
   const draft = { ...input.draft, kind }
   const row: Row = {
     id: crypto.randomUUID(),
+    userId: env.user.id,
     mode: input.mode,
     source,
     input: input.input,
@@ -55,12 +57,20 @@ export const groupFilter = (group: CardGroup): SQL | undefined =>
 
 export type CardFilters = { category?: string; group?: CardGroup; kind?: CardKind; q?: string }
 
+export async function getCard(env: AppEnv, id: string): Promise<Row | null> {
+  return (await drizzle(env.DB).select().from(cards).where(and(eq(cards.id, id), eq(cards.userId, env.user.id))).get()) ?? null
+}
+
+export async function deleteCard(env: AppEnv, id: string) {
+  await drizzle(env.DB).delete(cards).where(and(eq(cards.id, id), eq(cards.userId, env.user.id)))
+}
+
 // Newest first. `cursor` is the `nextCursor` of the previous page; it is null on the last page.
 export async function listCards(
-  env: Env,
+  env: AppEnv,
   { category, group, kind, q, cursor, limit = 200 }: CardFilters & { cursor?: string; limit?: number },
 ): Promise<{ cards: Card[]; nextCursor: string | null }> {
-  const filters: (SQL | undefined)[] = []
+  const filters: (SQL | undefined)[] = [eq(cards.userId, env.user.id)]
   if (category) filters.push(eq(cards.category, category))
   if (group) filters.push(groupFilter(group))
   if (kind) filters.push(eq(cards.kind, kind))

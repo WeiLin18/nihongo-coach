@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/d1'
 import { createEmptyCard, fsrs, Rating, State, type Card as FsrsCard, type Grade } from 'ts-fsrs'
 import type { ReviewCard, ReviewQueue, ReviewStats } from '../../shared/schema'
 import { cards, reviewLogs } from '../db/schema'
+import type { AppEnv } from './auth'
 import { toCard } from './cards'
 
 type Row = typeof cards.$inferSelect
@@ -47,25 +48,28 @@ function toReviewCard(r: Row, now: Date): ReviewCard {
   }
 }
 
-export async function reviewStats(env: Env, tz: number, newPerDay: number, now = new Date()): Promise<ReviewStats> {
+export async function reviewStats(env: AppEnv, tz: number, newPerDay: number, now = new Date()): Promise<ReviewStats> {
   const db = drizzle(env.DB)
   const today = dayStart(now, tz).toISOString()
+  const mine = eq(cards.userId, env.user.id)
+  const myLogs = eq(reviewLogs.userId, env.user.id)
   const ahead = new Date(now.getTime() + LEARN_AHEAD_MS).toISOString()
   const [[due], [fresh], [done], [newDone], days] = await Promise.all([
     db
       .select({ n: count() })
       .from(cards)
-      .where(and(ne(cards.state, State.New), lte(cards.dueAt, ahead))),
-    db.select({ n: count() }).from(cards).where(eq(cards.state, State.New)),
-    db.select({ n: count() }).from(reviewLogs).where(gte(reviewLogs.reviewedAt, today)),
+      .where(and(mine, ne(cards.state, State.New), lte(cards.dueAt, ahead))),
+    db.select({ n: count() }).from(cards).where(and(mine, eq(cards.state, State.New))),
+    db.select({ n: count() }).from(reviewLogs).where(and(myLogs, gte(reviewLogs.reviewedAt, today))),
     db
       .select({ n: count() })
       .from(reviewLogs)
-      .where(and(gte(reviewLogs.reviewedAt, today), eq(reviewLogs.state, State.New))),
+      .where(and(myLogs, gte(reviewLogs.reviewedAt, today), eq(reviewLogs.state, State.New))),
     // Local calendar days with at least one review, newest first.
     db
       .selectDistinct({ day: sql<string>`date(${reviewLogs.reviewedAt}, ${`${tz} minutes`})` })
       .from(reviewLogs)
+      .where(myLogs)
       .orderBy(sql`1 desc`)
       .limit(400),
   ])
@@ -92,27 +96,29 @@ function streak(days: string[], now: Date, tz: number): number {
 }
 
 // Due cards first (most overdue first), then today's remaining new cards (oldest saved first).
-export async function reviewQueue(env: Env, tz: number, newPerDay: number, now = new Date()): Promise<ReviewQueue> {
+export async function reviewQueue(env: AppEnv, tz: number, newPerDay: number, now = new Date()): Promise<ReviewQueue> {
   const db = drizzle(env.DB)
   const stats = await reviewStats(env, tz, newPerDay, now)
   const ahead = new Date(now.getTime() + LEARN_AHEAD_MS).toISOString()
+  const mine = eq(cards.userId, env.user.id)
   const [due, fresh] = await Promise.all([
     db
       .select()
       .from(cards)
-      .where(and(ne(cards.state, State.New), lte(cards.dueAt, ahead)))
+      .where(and(mine, ne(cards.state, State.New), lte(cards.dueAt, ahead)))
       .orderBy(asc(cards.dueAt))
       .limit(200),
     stats.new > 0
-      ? db.select().from(cards).where(eq(cards.state, State.New)).orderBy(asc(cards.createdAt)).limit(stats.new)
+      ? db.select().from(cards).where(and(mine, eq(cards.state, State.New))).orderBy(asc(cards.createdAt)).limit(stats.new)
       : [],
   ])
   return { cards: [...due, ...fresh].map((r) => toReviewCard(r, now)), stats }
 }
 
-export async function submitReview(env: Env, id: string, rating: Grade, now = new Date()): Promise<boolean> {
+export async function submitReview(env: AppEnv, id: string, rating: Grade, now = new Date()): Promise<boolean> {
   const db = drizzle(env.DB)
-  const row = await db.select().from(cards).where(eq(cards.id, id)).get()
+  const mine = and(eq(cards.id, id), eq(cards.userId, env.user.id))
+  const row = await db.select().from(cards).where(mine).get()
   if (!row) return false
   const { card, log } = scheduler.next(toFsrs(row), now, rating)
   await db.batch([
@@ -130,9 +136,10 @@ export async function submitReview(env: Env, id: string, rating: Grade, now = ne
         elapsedDays: card.elapsed_days,
         lastReviewAt: now.toISOString(),
       })
-      .where(eq(cards.id, id)),
+      .where(mine),
     db.insert(reviewLogs).values({
       id: crypto.randomUUID(),
+      userId: env.user.id,
       cardId: id,
       rating: log.rating,
       state: log.state,

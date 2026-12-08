@@ -1,11 +1,13 @@
 // Minimal stateless MCP server (Streamable HTTP, JSON responses) so the Claude apps can save
-// cards with a subscription instead of the app's OpenAI key. Mounted at /mcp/<MCP_TOKEN>:
-// claude.ai custom connectors take a URL, so the secret lives in the path.
+// cards with a subscription instead of the app's OpenAI key. Mounted at /mcp/<token>:
+// claude.ai custom connectors take a URL, so the secret lives in the path. The owner's token is
+// MCP_TOKEN; an invited friend has their own, and the cards go to whoever the token belongs to.
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { cardToText } from '../shared/format'
 import { CARD_GROUP_LABELS, CARD_GROUPS, CATEGORIES, MODE_LABELS, MODES, SaveCardRequest } from '../shared/schema'
-import { SYSTEM, TASKS } from './lib/ai'
+import { systemPrompt, TASKS } from './lib/ai'
+import { appEnv, authenticate, failedAuthAllowed, userAllowed, type AppEnv, type HonoEnv } from './lib/auth'
 import { listCards, saveCard } from './lib/cards'
 
 const SaveCardArgs = SaveCardRequest.omit({ source: true })
@@ -20,7 +22,7 @@ const ListCardsArgs = z.object({
   limit: z.number().int().min(1).max(50).optional().describe('How many recent cards to return (default 10)'),
 })
 
-const RULES = `${SYSTEM}
+const rules = (profile: string | null) => `${systemPrompt(profile)}
 
 Modes (pick from the user's message; mostly Chinese → zh2ja, a Japanese word or grammar → lookup, a full Japanese sentence they said → naturalize):
 ${MODES.map((m) => `- ${m} (${MODE_LABELS[m]}): ${TASKS[m]}`).join('\n')}`
@@ -30,7 +32,7 @@ const jsonSchema = (schema: z.ZodType) => {
   return rest
 }
 
-const TOOLS = [
+const tools = (profile: string | null) => [
   {
     name: 'save_card',
     title: 'Save a Japanese card',
@@ -38,7 +40,7 @@ const TOOLS = [
 Use it whenever the user asks how to say something in Japanese, what a Japanese word or grammar means, or whether their Japanese sounds natural.
 Write the card yourself following these rules, then call this tool once. The server adds pitch accents from a dictionary and returns the saved card; show that text to the user as is.
 
-${RULES}`,
+${rules(profile)}`,
     inputSchema: jsonSchema(SaveCardArgs),
   },
   {
@@ -59,7 +61,7 @@ const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 't
 const SOURCES = ['claude-app', 'chatgpt'] as const
 type Source = (typeof SOURCES)[number]
 
-async function callTool(env: Env, source: Source, name: string, args: unknown): Promise<ToolResult> {
+async function callTool(env: AppEnv, source: Source, name: string, args: unknown): Promise<ToolResult> {
   if (name === 'save_card') {
     const parsed = SaveCardArgs.safeParse(args)
     // Hand validation errors back to the model so it can fix the card and retry.
@@ -77,7 +79,7 @@ async function callTool(env: Env, source: Source, name: string, args: unknown): 
   return text(`Unknown tool: ${name}`, true)
 }
 
-async function handle(env: Env, source: Source, req: RpcRequest) {
+async function handle(env: AppEnv, source: Source, req: RpcRequest) {
   const ok = (result: unknown) => ({ jsonrpc: '2.0', id: req.id, result })
   switch (req.method) {
     case 'initialize':
@@ -90,7 +92,7 @@ async function handle(env: Env, source: Source, req: RpcRequest) {
     case 'ping':
       return ok({})
     case 'tools/list':
-      return ok({ tools: TOOLS })
+      return ok({ tools: tools(env.user.profile) })
     case 'tools/call':
       return ok(await callTool(env, source, req.params?.name as string, req.params?.arguments))
     default:
@@ -98,10 +100,13 @@ async function handle(env: Env, source: Source, req: RpcRequest) {
   }
 }
 
-export const mcp = new Hono<{ Bindings: Env }>()
+export const mcp = new Hono<HonoEnv>()
 
 mcp.post('/:token', async (c) => {
-  if (!c.env.MCP_TOKEN || c.req.param('token') !== c.env.MCP_TOKEN) return c.text('Not found', 404)
+  const user = await authenticate(c.env, c.req.param('token'), 'mcp')
+  if (!user) return (await failedAuthAllowed(c)) ? c.text('Not found', 404) : c.text('Too many requests', 429)
+  if (!(await userAllowed(c.env, user))) return c.text('Too many requests', 429)
+  const env = appEnv(c.env, user)
   const body = await c.req.json().catch(() => null)
   if (!body) return c.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400)
 
@@ -110,7 +115,7 @@ mcp.post('/:token', async (c) => {
   // Notifications (e.g. notifications/initialized) get no response body.
   if (requests.length === 0) return c.body(null, 202)
   const source = SOURCES.find((s) => s === c.req.query('source')) ?? 'claude-app'
-  const responses = await Promise.all(requests.map((r) => handle(c.env, source, r)))
+  const responses = await Promise.all(requests.map((r) => handle(env, source, r)))
   return c.json(Array.isArray(body) ? responses : responses[0])
 })
 
