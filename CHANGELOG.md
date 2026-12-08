@@ -8,10 +8,49 @@ How releases are cut and deployed: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
-- [docs/COSTS.md](docs/COSTS.md): measured cost per action and per month, the free-tier and rate limits of each service, and how to cap spending.
 - **ChatGPT**: Project instructions for spoken drills in voice mode, and a ChatGPT Sites prompt for a private plugin that saves the corrections as cards through the MCP server. See [integrations/chatgpt/README.md](integrations/chatgpt/README.md).
 - `/jp` works in Codex too (`$jp`, linked into `~/.agents/skills/jp`); its cards are tagged `codex`.
 - The MCP server takes `?source=chatgpt` so cards saved from ChatGPT are tagged `chatgpt`.
+
+## [0.8.0] - 2026-12-08
+
+### Added
+
+- **卡片 groups**: the 卡片 tab has a 全部 / 我問的 / 練習 switch. 我問的 is everything you asked (查詢 in the app, `/jp`, MCP, Shortcuts, ChatGPT); 練習 is cards saved from 會話 corrections and 讀音 misread words, which now show 會話練習 / 讀音練習 instead of the mode. Category chips work inside each group. `GET /api/cards` takes `?group=asked|practice`, and the MCP `list_cards` tool takes `group`. (fee2dd2)
+- **單詞 label**: cards whose Japanese is a single word or term get a 單詞 badge, with a 單詞 filter chip in 卡片. The AI now sets `kind` (`word` | `phrase`) on each card; it is optional for `POST /api/cards`, MCP and ChatGPT, and the server guesses it when missing. `GET /api/cards` takes `?kind=word`, and MCP `list_cards` takes `words_only`. Migration `0007` adds a `kind` column to `cards`; run `node scripts/backfill-kind.ts --remote --apply` once after deploying to label existing cards (one row written per card). (fee2dd2)
+
+## [0.7.1] - 2026-11-19
+
+### Fixed
+
+- **幫我改 notes in the wrong language**: the correction note (`correction.why`) sometimes came back in Japanese or Korean instead of Traditional Chinese. The prompt and the JSON-schema field descriptions now name the language for every explanation field, and the server checks card, 會話練習 and 讀音 explanations: if one is in Korean, Japanese prose or English, it retries once (a streamed answer restarts with a new `reset` event) and logs it. (885c65f)
+
+## [0.7.0] - 2026-11-13
+
+### Added
+
+- **讀音 read status and archive**: revealing the readings marks a passage 已讀 (read), and 封存 (archive) hides it from the list without deleting it. The list has 全部 / 未讀 / 已讀 / 封存 filters with counts, a ⋯ menu per row (mark read or unread, archive), 全部封存 under 已讀, 取消封存 under 封存, and a 復原 (undo) toast. A passage has 封存並換一篇 after the readings are shown. The 今日 queue leaves out read and archived passages. New `PATCH /api/reading/:id` and `POST /api/reading/archive-read`; `GET /api/reading` takes `?status=` and `?limit=` and by default leaves out archived passages. Migration `0006_passage_read_archive` adds `read_at` and `archived_at` to `passages`. (fd5ee57)
+
+### Changed
+
+- `/jp-daily` reads `GET /api/reading?status=all`, so archived passages still count as recent topics. (fd5ee57)
+
+## [0.6.0] - 2026-11-07
+
+### Added
+
+- **Dark mode**: the app follows the system light/dark setting (it used to stay white). ☰ → 設定 → 外觀 picks 跟隨系統, 淺色 or 深色, stored on this device. The pitch-accent and 錄音比對 charts, inputs, badges and borders all have dark colours; light mode looks the same as before.
+
+### Changed
+
+- On wide screens the bottom tab bar keeps its four tabs within the content width instead of spreading them across the window.
+
+## [0.5.0] - 2026-11-07
+
+### Added
+
+- **今日 queue and the `/jp-daily` skill**: `/jp-daily` writes the day's practice in Claude Code on the subscription (a news reading passage rewritten from today's Japanese news with a source link, a work-report passage, and 1–2 會話 drills) and saves it with the new `POST /api/reading/prepared` and `POST /api/practice/prepared`, which validate with the same schemas as generated content and call no AI. Saves are idempotent per `source` + `date` + `slot`. 練習 → 讀音 and 會話 list today's unopened items first with a 今日 label, and 開始 opens them before generating on demand. Migration `0005_prepared_content` adds `source`, `prepared_for`, `daily_key`, `opened_at` (and `source_url` on passages). Scheduling: [docs/daily-content.md](docs/daily-content.md).
+- [docs/COSTS.md](docs/COSTS.md): measured cost per action and per month, the free-tier and rate limits of each service, and how to cap spending.
 
 ## [0.4.0] - 2026-11-05
 
@@ -90,7 +129,12 @@ Phase 1 MVP. Commit `a548a9f`.
 - iOS Shortcuts for the share sheet and screenshots (`docs/ios-shortcuts.md`).
 - Vite + React PWA and a Hono API on Cloudflare Workers with D1 (migration `0000_init`).
 
-[Unreleased]: https://github.com/WeiLin18/nihongo-coach/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/WeiLin18/nihongo-coach/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.7.1...v0.8.0
+[0.7.1]: https://github.com/WeiLin18/nihongo-coach/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.1.0...v0.2.0

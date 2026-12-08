@@ -4,20 +4,20 @@
 
 在日本生活用的日文口說助手。看到不懂的日文、想說卻不會說、說了覺得怪，都丟進來，結果會存成一張卡片。再用會話練習、讀音練習和開口複習練習說出口。
 
-**版本 0.4.0** · [更新紀錄](CHANGELOG.md) · [發版流程](docs/RELEASING.md)
+**版本 0.8.0** · [更新紀錄](CHANGELOG.md) · [發版流程](docs/RELEASING.md)
 
 App 介面和說明都是繁體中文，寫給 JLPT N1 左右的台灣前端工程師。想改成自己的需求，提示詞在 [worker/lib/ai.ts](worker/lib/ai.ts)。
 
 ## 一分鐘看懂
 
-iPhone PWA，底下四個分頁。設定（token、每天新卡片數）在右上角 ☰ 選單。
+iPhone PWA，底下四個分頁。設定（token、每天新卡片數、淺色／深色外觀）在右上角 ☰ 選單。外觀預設跟隨系統的深色模式，也可以在設定選淺色或深色（每台裝置各自記住）。
 
 | 分頁 | 做什麼 |
 |---|---|
 | **查詢** | 選一種模式，打字或說話，結果存成卡片。**查詞**：看不懂的日文 → 意思、語感、例句。**我想說**：中文 → 自然的口語日文。**幫我改**：你的日文 → 自然講法，以及為什麼原本怪怪的。 |
 | **練習** | 上方切換兩個子分頁。**會話**：工作與生活的短情境對話，用日文回答，邊聊邊幫你改。**讀音**：不看假名唸一段漢字短文，再顯示讀音，點選唸錯的字。 |
 | **複習** | 「開口」的間隔重複複習：看題目、先說出日文，再看答案自評。 |
-| **卡片** | 所有卡片依分類整理、可搜尋。每張卡都有字典重音高低線（不是 AI 猜的）、神經語音示範音，以及 **🎙 錄音比對**，把自己的音高跟字典比較。 |
+| **卡片** | 所有卡片分成「我問的」和「練習」（練習存下的），可依分類或「單詞」篩選、可搜尋。每張卡都有字典重音高低線（不是 AI 猜的）、神經語音示範音，以及 **🎙 錄音比對**，把自己的音高跟字典比較。 |
 
 卡片也可以從 App 外面進來：分享選單裡的 **iOS 捷徑**、Claude Code 的 **`/jp` skill**、Claude App 的 **MCP connector**。
 
@@ -70,6 +70,7 @@ iPhone PWA，底下四個分頁。設定（token、每天新卡片數）在右�
 - **邊產生邊顯示**：送出後約 1 秒就開始出現答案（OpenAI 串流）。
 - **打字或說話**：按麥克風用說的（`gpt-4o-transcribe`）。可以加情境（「在沙龍跟設計師說」），語氣會更貼切。
 - **自動分類**：卡片會歸到 食、工作・會議、美容・沙龍…，在「卡片」可以搜尋。
+- **單詞標籤**：日文是單一個詞（不是片語或句子）的卡片會標上「單詞」，在「卡片」可以只看單詞。
 
 ### 練習 → 會話
 
@@ -79,6 +80,7 @@ iPhone PWA，底下四個分頁。設定（token、每天新卡片數）在右�
 - 大約 3–4 來回，最後簡短總結，附上值得記的說法。
 - 按 **＋ 存成卡片** 會把修正存成一般的「幫我改」卡片（source `practice`），附重音，之後會出現在卡片列表與複習裡。
 - 情境混合工作（進度報告、確認規格、請人 review、排優先順序、上線討論、E2E 測試掛掉…）與生活（購物、餐廳、住處、興趣…），一週大約 4 工作 3 生活。主題會輪替，最近練過的題目會帶進 prompt 避免重複；也可以自己選「工作」或「生活」。
+- [`/jp-daily`](#每天自動備題jp-daily-skill) 備好的題目排在最前面，標上「今日」。
 
 Prompt 在 [worker/lib/practice.ts](worker/lib/practice.ts)，模型由 `wrangler.jsonc` 的 `OPENAI_MODEL_PRACTICE` 設定。
 
@@ -89,8 +91,11 @@ Prompt 在 [worker/lib/practice.ts](worker/lib/practice.ts)，模型由 `wrangle
 1. 不看假名先大聲唸一遍。可以錄下來回放，錄音只留在手機上。
 2. 按「顯示讀音」：所有漢字詞標上假名、每句附中文翻譯，並列出容易唸錯的字（讀音、意思、為什麼容易唸錯）。每句和每個難字都有 🔊，播放時會指定讀音，所以「重複」不會被唸成じゅうふく。
 3. 在文中或清單點選唸錯的字，一鍵存成卡片（來源 `reading`，例句帶原文句子，重音查字典）。
+4. 顯示讀音後這篇會自動標成「已讀」。唸完了按「封存並換一篇」，收進封存並回到列表。
 
-最近的主題和字存在 D1，下一篇不會重複。不用語音轉文字評分，因為它回傳的是漢字，看不出你怎麼唸。
+下方列表可以篩選：全部（不含封存）、未讀、已讀、封存。每一列的 ⋯ 可以標記已讀／未讀或封存；在「已讀」裡按「全部封存」一次收起所有已讀的短文。封存只是收起來：「封存」裡可以取消封存，封存的主題出題時仍會避開，不會刪掉任何東西。
+
+[`/jp-daily`](#每天自動備題jp-daily-skill) 備好的短文排在最前面，標上「今日」；新聞短文附改寫來源的連結。最近的主題和字存在 D1，下一篇不會重複。不用語音轉文字評分，因為它回傳的是漢字，看不出你怎麼唸。
 
 ### 複習（開口 SRS）
 
@@ -113,6 +118,7 @@ Prompt 在 [worker/lib/practice.ts](worker/lib/practice.ts)，模型由 `wrangle
 
 - **從任何 App 一鍵查詞**：iOS 捷徑放進分享選單，選取文字或截圖（自動 OCR）就能查。見 [docs/ios-shortcuts.md](docs/ios-shortcuts.md)。
 - **電腦上走訂閱額度**：Claude Code 的 [`/jp` skill](#電腦上用訂閱額度jp-skill) 直接寫卡片存進 App，不花 API 費用。
+- **每天早上有新題目**：[`/jp-daily` skill](#每天自動備題jp-daily-skill) 備好一篇新聞短文、一篇工作短文和 1–2 題會話，App 裡標上「今日」。
 - **手機 Claude App**：[MCP connector](#手機-claude-appmcp-connector) 讓 Claude 在任何對話裡存卡片。
 
 ## 架構
@@ -236,12 +242,37 @@ ln -s "$PWD/skills/jp" ~/.agents/skills/jp   # Codex（CLI 和 ChatGPT 桌面 Ap
 
 不加「查／說／改」時會自動判斷。skill 直接讀 `worker/lib/ai.ts` 的提示詞和 `shared/schema.ts` 的格式，跟 App 用同一份規則；網址和 token 從 `.prod.vars` 讀，token 不會印出來。卡片來源標為 `claude-code` 或 `codex`。
 
+## 每天自動備題：`/jp-daily` skill
+
+`/jp-daily` 用 Claude Code（訂閱額度）寫好當天的練習並存進 App，早上打開「練習」就有題目：
+
+- **新聞**讀音短文：搜尋今天的日本新聞，用自己的話以 N1 程度改寫成適合朗讀的短文，附原文連結（不照抄原文）
+- **工作**讀音短文：虛構的前端團隊情境（進捗報告、レビュー依頼、仕様確認、リリース相談…）
+- **1–2 題會話**：照一週 4 工作 3 生活的比例，避開最近練過的題目
+
+skill 直接讀 App 自己的 prompt 和 schema（`worker/lib/reading.ts`、`worker/lib/practice.ts`、`shared/`），備好的題目和 App 產生的完全一樣。存檔走 `POST /api/reading/prepared` 和 `POST /api/practice/prepared`，不呼叫 AI。每天每個 slot（`news`、`work`、`drill-1`、`drill-2`）只存一份，同一天跑兩次也不會重複。
+
+App 的「讀音」和「會話」會把今天還沒打開的題目排在最上面，標上 **今日**，按「開始」依序打開（依你選的類型）。都打開過之後，「開始」就跟以前一樣即時出題。會話裡批改你的回答仍然走 OpenAI API。
+
+```bash
+ln -s "$PWD/skills/jp-daily" ~/.claude/skills/jp-daily   # 安裝一次
+```
+
+```
+/jp-daily                    # 今天的全部
+/jp-daily news @半導体        # 只做新聞短文，指定題材
+/jp-daily drill --extra      # 今天再多一題會話
+/jp-daily --local=5174       # 存到本機 demo 伺服器，不是正式環境
+```
+
+預設存到正式環境（`.prod.vars` 的 `APP_URL`、`APP_TOKEN`），需要已部署含 `/prepared` 路由的版本。每天早上自動跑的設定方式見 [docs/daily-content.md](docs/daily-content.md)：Claude 桌面 App 的本機排程（建議），或雲端 routine。
+
 ## 手機 Claude App：MCP connector
 
 Worker 在 `/mcp/<MCP_TOKEN>` 提供一個 MCP server（Streamable HTTP，無狀態），有兩個工具：
 
 - `save_card`：Claude 照 App 的規則寫好卡片後存進來，伺服器補重音（來源標為 `claude-app`，加 `?source=chatgpt` 時標為 `chatgpt`）
-- `list_cards`：讀最近存的卡片，可依分類或文字篩選
+- `list_cards`：讀最近存的卡片，可依分類、分組（我問的／練習）、只看單詞或文字篩選
 
 claude.ai 的自訂 connector 只能填網址，所以密鑰放在路徑裡；網址錯誤一律回 404。
 
@@ -272,18 +303,22 @@ ChatGPT 個人方案（Plus、Pro）不能接會寫入資料的自訂 MCP server
 | 方法 | 路徑 | 說明 |
 |---|---|---|
 | POST | `/api/ask` | `{ mode, text, context?, source? }` → 卡片；`?format=text` 回純文字（給捷徑用）；`?stream=1` 用 SSE 串流 |
-| GET | `/api/cards?category=&q=&cursor=&limit=` | 卡片列表，新的在前：`{ cards, nextCursor }`。把 `nextCursor` 當 `cursor` 帶回去拿下一頁（最後一頁為 `null`）；`limit` 預設 30、最多 100 |
+| GET | `/api/cards?category=&group=&kind=&q=&cursor=&limit=` | 卡片列表，新的在前：`{ cards, nextCursor }`。`group=asked`（自己問的）或 `practice`（來源 `practice` 或 `reading`）；`kind=word` 只看單詞。把 `nextCursor` 當 `cursor` 帶回去拿下一頁（最後一頁為 `null`）；`limit` 預設 30、最多 100 |
 | POST | `/api/cards` | `{ mode, input, source?, draft }` 直接存一張已寫好的卡片（不呼叫 AI，給 `/jp` skill 用）；同樣支援 `?format=text` |
 | GET / DELETE | `/api/cards/:id` | 單張卡片 |
 | GET | `/api/practice?limit=` | 最近的會話練習 |
 | POST | `/api/practice` | `{ kind?: "work" \| "life" }` → 開始一題；SSE 串流，最後是 `session` 事件 |
-| GET | `/api/practice/:id` | 單題與所有回合 |
+| POST | `/api/practice/prepared` | `{ date, slot, source?, kind, theme, scenario }` 直接存一題已寫好的會話（不呼叫 AI，給 `/jp-daily` 用）。新存回 201；同一個 `source` + `date` + `slot` 已存過則回 200 和原本那題 |
+| GET | `/api/practice/:id` | 單題與所有回合。打開備好的題目會把它移出「今日」；加 `?peek=1` 不會 |
 | POST | `/api/practice/:id/turns` | `{ text }` → 修正與對方下一句；SSE 串流，最後是 `turn` 事件 |
 | POST | `/api/practice/turns/:id/card` | 把該回合的修正存成卡片 |
 | POST | `/api/transcribe` | multipart `audio` → `{ text }` |
 | POST | `/api/tts` | `{ text, reading?, parts? }` → mp3。`reading`（單字）指定讀音和字典重音；`parts`（`[{ text, reading }]`，一句的分詞）指定讀音。沒設 `AZURE_SPEECH_KEY` 時回 501 |
-| GET / POST | `/api/reading` | 最近的讀音段落／`{ kind? }`（`conversation` 或 `news`，不填就輪流）→ 新段落 |
-| GET | `/api/reading/:id` | 單一段落 |
+| GET / POST | `/api/reading` | 最近的讀音段落（`?status=unread\|read\|archived\|all`，預設不含封存；`?limit=`，預設 50）／`{ kind? }`（`conversation` 或 `news`，不填就輪流）→ 新段落 |
+| POST | `/api/reading/prepared` | `{ date, slot, source?, kind, sourceUrl?, draft }` 直接存一篇已寫好的短文（不呼叫 AI，給 `/jp-daily` 用）。201／200 同會話 |
+| GET | `/api/reading/:id` | 單一段落。打開備好的短文會把它移出「今日」；加 `?peek=1` 不會 |
+| PATCH | `/api/reading/:id` | `{ read?, archived? }` 標記已讀／未讀、封存／取消封存 → `{ readAt, archivedAt }` |
+| POST | `/api/reading/archive-read` | 封存所有已讀的段落 → `{ ids }` |
 | POST | `/api/reading/:id/cards` | `{ words }`（段落 `words` 的索引）→ 把唸錯的字存成卡片 |
 | GET | `/api/review/queue?tz=&new=` | 今天的複習佇列：`{ cards, stats }`，到期的在前，接著是新卡片。`tz` 是用戶端的 UTC 時差（分鐘，用來算「今天」）；`new` 是每天新卡片數（預設 20）。每張卡片附 `intervals`（評分 1–4 各自到下次的毫秒數） |
 | GET | `/api/review/count?tz=&new=` | `{ due, new, reviewedToday, streak }` |

@@ -4,13 +4,18 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { cardToText } from '../shared/format'
-import { CATEGORIES, MODE_LABELS, MODES, SaveCardRequest } from '../shared/schema'
+import { CARD_GROUP_LABELS, CARD_GROUPS, CATEGORIES, MODE_LABELS, MODES, SaveCardRequest } from '../shared/schema'
 import { SYSTEM, TASKS } from './lib/ai'
 import { listCards, saveCard } from './lib/cards'
 
 const SaveCardArgs = SaveCardRequest.omit({ source: true })
 const ListCardsArgs = z.object({
   category: z.enum(CATEGORIES).optional().describe('Only cards in this category'),
+  group: z
+    .enum(CARD_GROUPS)
+    .optional()
+    .describe(`Only cards the user asked for (asked: ${CARD_GROUP_LABELS.asked}) or saved from practice (practice: ${CARD_GROUP_LABELS.practice})`),
+  words_only: z.boolean().optional().describe('Only single words or terms (單詞), not phrases or sentences'),
   query: z.string().optional().describe('Text to search for in the Japanese, the original input, or the explanation'),
   limit: z.number().int().min(1).max(50).optional().describe('How many recent cards to return (default 10)'),
 })
@@ -64,8 +69,8 @@ async function callTool(env: Env, source: Source, name: string, args: unknown): 
   if (name === 'list_cards') {
     const parsed = ListCardsArgs.safeParse(args ?? {})
     if (!parsed.success) return text(z.prettifyError(parsed.error), true)
-    const { category, query, limit = 10 } = parsed.data
-    const { cards: found } = await listCards(env, { category, q: query, limit })
+    const { category, group, words_only, query, limit = 10 } = parsed.data
+    const { cards: found } = await listCards(env, { category, group, kind: words_only ? 'word' : undefined, q: query, limit })
     if (found.length === 0) return text('No cards found.')
     return text(found.map((c) => `${c.ja}（${c.reading}）— ${c.zh} #${c.category}`).join('\n'))
   }

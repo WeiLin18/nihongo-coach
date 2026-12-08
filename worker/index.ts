@@ -6,10 +6,13 @@ import { HTTPException } from 'hono/http-exception'
 import { streamSSE } from 'hono/streaming'
 import { cardToText } from '../shared/format'
 import {
+  CARD_GROUPS,
+  CARD_KINDS,
   AskRequest,
   PracticeTurnRequest,
   ReviewRequest,
   SaveCardRequest,
+  SavePracticeRequest,
   StartPracticeRequest,
   TtsRequest,
   type Card,
@@ -20,8 +23,16 @@ import { listCards, saveCard, toCard } from './lib/cards'
 import { reviewQueue, reviewStats, submitReview } from './lib/review'
 import { mcp } from './mcp'
 import { reading } from './reading'
-import { getPractice, listPractice, replyPractice, saveTurnCard, startPractice } from './lib/practice'
-import { draftCard, RefusalError, streamCard } from './lib/ai'
+import {
+  getPractice,
+  listPractice,
+  markPracticeOpened,
+  replyPractice,
+  savePreparedPractice,
+  saveTurnCard,
+  startPractice,
+} from './lib/practice'
+import { draftCard, RefusalError, streamCard, type OnDelta } from './lib/ai'
 import { transcribe } from './lib/transcribe'
 import { synthesize } from './lib/tts'
 
@@ -38,10 +49,14 @@ app.onError((err, c) => {
 
 // Server-Sent Events: `delta` events carry raw JSON text as the AI writes it,
 // then one `event` with the job's result, or an `error` event.
-const streamJob = <T>(c: Context, event: string, job: (onDelta: (text: string) => Promise<void>) => Promise<T>) =>
+// A `reset` event means the JSON so far is dropped (the request is being retried).
+const streamJob = <T>(c: Context, event: string, job: (onDelta: OnDelta) => Promise<T>) =>
   streamSSE(c, async (sse) => {
     try {
-      const result = await job((text) => sse.writeSSE({ event: 'delta', data: JSON.stringify(text) }))
+      const result = await job(async (text, restart) => {
+        if (restart) await sse.writeSSE({ event: 'reset', data: 'null' })
+        await sse.writeSSE({ event: 'delta', data: JSON.stringify(text) })
+      })
       await sse.writeSSE({ event, data: JSON.stringify(result) })
     } catch (err) {
       console.error(err)
@@ -79,9 +94,18 @@ app.post('/cards', async (c) => {
 })
 
 app.get('/cards', async (c) => {
-  const { category, q, cursor } = c.req.query()
+  const { category, q, cursor, group, kind } = c.req.query()
   const limit = Math.min(Math.max(Number(c.req.query('limit')) || 30, 1), 100)
-  return c.json(await listCards(c.env, { category, q, cursor, limit }))
+  return c.json(
+    await listCards(c.env, {
+      category,
+      q,
+      cursor,
+      limit,
+      group: CARD_GROUPS.find((g) => g === group),
+      kind: CARD_KINDS.find((k) => k === kind),
+    }),
+  )
 })
 
 app.get('/cards/:id', async (c) => {
@@ -109,9 +133,21 @@ app.post('/practice', async (c) => {
   return streamJob(c, 'session', (onDelta) => startPractice(c.env, parsed.data.kind, onDelta))
 })
 
+// Save a drill someone else already wrote (the /jp-daily skill), without an API call.
+// 201 when saved, 200 with the existing drill when this source + date + slot was saved before.
+app.post('/practice/prepared', async (c) => {
+  const parsed = SavePracticeRequest.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
+  const result = await savePreparedPractice(c.env, parsed.data)
+  return c.json(result, result.created ? 201 : 200)
+})
+
+// The app opening a drill takes it out of the 今日 queue; ?peek=1 reads it without that.
 app.get('/practice/:id', async (c) => {
   const session = await getPractice(c.env, c.req.param('id'))
-  return session ? c.json(session) : c.json({ error: 'not found' }, 404)
+  if (!session) return c.json({ error: 'not found' }, 404)
+  if (session.preparedFor && !session.openedAt && c.req.query('peek') !== '1') await markPracticeOpened(c.env, session.id)
+  return c.json(session)
 })
 
 app.post('/practice/:id/turns', async (c) => {

@@ -1,7 +1,17 @@
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import { zodTextFormat } from 'openai/helpers/zod'
-import { PassageDraft, type Passage, type PassageKind, type SavedWord } from '../../shared/reading'
+import {
+  PassageDraft,
+  type Passage,
+  type PassageKind,
+  type PassageState,
+  type PassageStatus,
+  type PassageSummary,
+  type SavedWord,
+  type SavePassageRequest,
+  type UpdatePassageRequest,
+} from '../../shared/reading'
 import type { CardDraft } from '../../shared/schema'
 import { cards, passages } from '../db/schema'
 import { parseStructured } from './ai'
@@ -68,11 +78,61 @@ export async function generatePassage(env: Env, requested?: PassageKind): Promis
         text: { format: zodTextFormat(PassageDraft, 'passage') },
       },
       PassageDraft,
+      (d) => ({
+        topic: d.topic,
+        ...Object.fromEntries(d.sentences.map((s, i) => [`sentences.${i}.zh`, s.zh])),
+        ...Object.fromEntries(
+          d.words.flatMap((w, i) => [
+            [`words.${i}.zh`, w.zh],
+            [`words.${i}.note`, w.note],
+            [`words.${i}.example.zh`, w.example.zh],
+          ]),
+        ),
+      }),
     ),
   )
-  const row = { id: crypto.randomUUID(), kind, topic: draft.topic, draft, createdAt: new Date().toISOString() }
+  const row = { ...NOT_PREPARED, id: crypto.randomUUID(), kind, topic: draft.topic, draft, createdAt: new Date().toISOString() }
   await drizzle(env.DB).insert(passages).values(row)
   return { ...toPassage(row), saved: [] }
+}
+
+const NOT_PREPARED = { source: null, preparedFor: null, dailyKey: null, openedAt: null, sourceUrl: null, readAt: null, archivedAt: null }
+
+// Saves a passage written elsewhere (the /jp-daily skill), so no API call is made here.
+// The same source + date + slot is saved once: a second save returns the first passage.
+export async function savePreparedPassage(env: Env, req: SavePassageRequest): Promise<{ created: boolean; passage: Passage }> {
+  const draft = alignSurfaces(req.draft)
+  const dailyKey = `${req.source}:${req.date}:${req.slot}`
+  const inserted = await drizzle(env.DB)
+    .insert(passages)
+    .values({
+      id: crypto.randomUUID(),
+      kind: req.kind,
+      topic: draft.topic,
+      draft,
+      createdAt: new Date().toISOString(),
+      source: req.source,
+      preparedFor: req.date,
+      dailyKey,
+      openedAt: null,
+      sourceUrl: req.sourceUrl ?? null,
+      readAt: null,
+      archivedAt: null,
+    })
+    .onConflictDoNothing({ target: passages.dailyKey })
+    .returning({ id: passages.id })
+  const id = inserted[0]?.id ?? (await drizzle(env.DB).select({ id: passages.id }).from(passages).where(eq(passages.dailyKey, dailyKey)).get())?.id
+  const passage = id && (await getPassage(env, id))
+  if (!passage) throw new Error('prepared passage not found after saving')
+  return { created: inserted.length > 0, passage }
+}
+
+// Takes a prepared passage out of the 今日 queue the first time the learner opens it.
+export async function markPassageOpened(env: Env, id: string) {
+  await drizzle(env.DB)
+    .update(passages)
+    .set({ openedAt: new Date().toISOString() })
+    .where(and(eq(passages.id, id), isNull(passages.openedAt)))
 }
 
 type Sentence = PassageDraft['sentences'][number]
@@ -92,7 +152,18 @@ function alignSurfaces(draft: PassageDraft): PassageDraft {
   return { ...draft, words }
 }
 
-const toPassage = (r: typeof passages.$inferSelect): Omit<Passage, 'saved'> => ({ ...r.draft, id: r.id, kind: r.kind, createdAt: r.createdAt })
+const toPassage = (r: typeof passages.$inferSelect): Omit<Passage, 'saved'> => ({
+  ...r.draft,
+  id: r.id,
+  kind: r.kind,
+  createdAt: r.createdAt,
+  source: r.source,
+  preparedFor: r.preparedFor,
+  openedAt: r.openedAt,
+  sourceUrl: r.sourceUrl,
+  readAt: r.readAt,
+  archivedAt: r.archivedAt,
+})
 
 // Words of the passage that already have a reading card, matched by dictionary form.
 async function savedWords(env: Env, words: PassageDraft['words']): Promise<SavedWord[]> {
@@ -113,9 +184,61 @@ export async function getPassage(env: Env, id: string): Promise<Passage | null> 
   return { ...passage, saved: await savedWords(env, passage.words) }
 }
 
-export async function listPassages(env: Env, limit = 20): Promise<Pick<Passage, 'id' | 'kind' | 'title' | 'topic' | 'createdAt'>[]> {
-  const rows = await drizzle(env.DB).select().from(passages).orderBy(desc(passages.createdAt)).limit(limit)
-  return rows.map(({ id, kind, topic, draft, createdAt }) => ({ id, kind, topic, title: draft.title, createdAt }))
+const STATUS_FILTERS: Record<PassageStatus | 'default', SQL | undefined> = {
+  default: isNull(passages.archivedAt),
+  unread: and(isNull(passages.readAt), isNull(passages.archivedAt)),
+  read: and(isNotNull(passages.readAt), isNull(passages.archivedAt)),
+  archived: isNotNull(passages.archivedAt),
+  all: undefined,
+}
+
+// Newest first. Without a status, archived passages are left out.
+export async function listPassages(env: Env, status?: PassageStatus, limit = 50): Promise<PassageSummary[]> {
+  return drizzle(env.DB)
+    .select({
+      id: passages.id,
+      kind: passages.kind,
+      topic: passages.topic,
+      // Only the title of the draft, so the list does not carry every passage's full text.
+      title: sql<string>`json_extract(${passages.draft}, '$.title')`,
+      createdAt: passages.createdAt,
+      source: passages.source,
+      preparedFor: passages.preparedFor,
+      openedAt: passages.openedAt,
+      dailyKey: passages.dailyKey,
+      readAt: passages.readAt,
+      archivedAt: passages.archivedAt,
+    })
+    .from(passages)
+    .where(STATUS_FILTERS[status ?? 'default'])
+    .orderBy(desc(passages.createdAt))
+    .limit(limit)
+}
+
+// Marks a passage read/unread and archived/unarchived. Setting a flag that is already set keeps its first time.
+export async function updatePassageState(env: Env, id: string, req: UpdatePassageRequest): Promise<PassageState | null> {
+  const now = new Date().toISOString()
+  const set: { readAt?: SQL | null; archivedAt?: SQL | null } = {}
+  if (req.read !== undefined) set.readAt = req.read ? sql`coalesce(${passages.readAt}, ${now})` : null
+  if (req.archived !== undefined) set.archivedAt = req.archived ? sql`coalesce(${passages.archivedAt}, ${now})` : null
+  return (
+    (await drizzle(env.DB)
+      .update(passages)
+      .set(set)
+      .where(eq(passages.id, id))
+      .returning({ readAt: passages.readAt, archivedAt: passages.archivedAt })
+      .get()) ?? null
+  )
+}
+
+// Archives every read passage that is not archived yet; returns their ids (so the app can undo).
+export async function archiveReadPassages(env: Env): Promise<string[]> {
+  const rows = await drizzle(env.DB)
+    .update(passages)
+    .set({ archivedAt: new Date().toISOString() })
+    .where(and(isNotNull(passages.readAt), isNull(passages.archivedAt)))
+    .returning({ id: passages.id })
+  return rows.map((r) => r.id)
 }
 
 // Turns misread words into lookup cards, with the passage sentence as the first example.
@@ -137,6 +260,7 @@ export async function saveReadingCards(env: Env, passage: Passage, indexes: numb
         nuance: [w.note, `出自讀音練習「${passage.title}」`].filter(Boolean).join('\n'),
         politeness: 'neutral',
         category: passage.category,
+        kind: 'word',
         examples: sentence ? [{ ja: sentenceText(sentence), reading: sentenceReading(sentence), zh: sentence.zh }, w.example] : [w.example],
         words: [{ surface: w.lemma, reading: w.reading }],
         correction: null,

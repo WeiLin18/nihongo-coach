@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { CATEGORIES } from './schema'
+import { CATEGORIES, PreparedFields, type PreparedInfo } from './schema'
 
 export const PASSAGE_KINDS = ['conversation', 'news'] as const
 export type PassageKind = (typeof PASSAGE_KINDS)[number]
@@ -58,7 +58,48 @@ export type PassageDraft = z.infer<typeof PassageDraft>
 // A word of the passage already saved as a card (from this or an earlier passage).
 export type SavedWord = { index: number; cardId: string }
 
-export type Passage = PassageDraft & { id: string; kind: PassageKind; createdAt: string; saved: SavedWord[] }
+export type Passage = PassageDraft &
+  PreparedInfo & {
+    id: string
+    kind: PassageKind
+    createdAt: string
+    // The news article a prepared passage was rewritten from.
+    sourceUrl: string | null
+    saved: SavedWord[]
+  } & PassageState
+
+// Read when the readings were revealed (or marked by hand); archived passages leave the main list.
+// Both can be set at once.
+export type PassageState = { readAt: string | null; archivedAt: string | null }
+
+export type PassageSummary = Pick<
+  Passage,
+  'id' | 'kind' | 'title' | 'topic' | 'createdAt' | 'source' | 'preparedFor' | 'openedAt' | 'readAt' | 'archivedAt'
+> & {
+  dailyKey: string | null
+}
+
+// GET /api/reading?status=… — omitted: everything except archived passages.
+export const PASSAGE_STATUSES = ['unread', 'read', 'archived', 'all'] as const
+export type PassageStatus = (typeof PASSAGE_STATUSES)[number]
+export const PassageListQuery = z.object({
+  status: z.enum(PASSAGE_STATUSES).optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(50),
+})
+
+export const UpdatePassageRequest = z
+  .object({ read: z.boolean().optional(), archived: z.boolean().optional() })
+  .refine((r) => r.read !== undefined || r.archived !== undefined, 'read or archived is required')
+export type UpdatePassageRequest = z.infer<typeof UpdatePassageRequest>
+
+// A passage someone else already wrote, saved without calling the AI.
+export const SavePassageRequest = z.object({
+  ...PreparedFields,
+  kind: z.enum(PASSAGE_KINDS),
+  sourceUrl: z.url({ protocol: /^https?$/ }).max(500).optional(),
+  draft: PassageDraft,
+})
+export type SavePassageRequest = z.infer<typeof SavePassageRequest>
 
 export const SaveReadingCardsRequest = z.object({
   // Indexes into `words` of the words the learner misread.

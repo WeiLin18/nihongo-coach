@@ -22,6 +22,19 @@ export const CATEGORIES = [
   '其他',
 ] as const
 
+// Where a card came from: 我問的 (asked: 查詢 in the app, /jp, MCP, Shortcuts, ChatGPT) or 練習
+// (practice: 會話 corrections and 讀音 misread words). Derived from `source`, not stored.
+export const CARD_GROUPS = ['asked', 'practice'] as const
+export type CardGroup = (typeof CARD_GROUPS)[number]
+export const CARD_GROUP_LABELS: Record<CardGroup, string> = { asked: '我問的', practice: '練習' }
+export const PRACTICE_SOURCES = ['practice', 'reading']
+export const cardGroup = (source: string | null): CardGroup =>
+  source && PRACTICE_SOURCES.includes(source) ? 'practice' : 'asked'
+
+// Whether `ja` is a single word or term (單詞) or a phrase, grammar pattern or sentence.
+export const CARD_KINDS = ['word', 'phrase'] as const
+export type CardKind = (typeof CARD_KINDS)[number]
+
 export const AskRequest = z.object({
   mode: z.enum(MODES),
   text: z.string().trim().min(1).max(2000),
@@ -47,18 +60,25 @@ export const TtsRequest = z.object({
 })
 export type TtsRequest = z.infer<typeof TtsRequest>
 
+// Explanation fields are sent as JSON-schema descriptions too, so each one names its language:
+// without that, `correction.why` (generated right after the Japanese `original`) drifted into Japanese or Korean.
+const ZH = 'In Traditional Chinese as used in Taiwan (never Japanese, Korean, English or Simplified Chinese)'
+
 // What Claude returns. Pitch accent is deliberately NOT part of this: LLMs get
 // it wrong too often, so it is filled from the accent dictionary instead.
 export const CardDraft = z.object({
   ja: z.string().describe('The main Japanese expression: the looked-up word, or the natural spoken sentence'),
   reading: z.string().describe('Full reading of `ja` in hiragana'),
-  zh: z.string().describe('Traditional Chinese (Taiwan) meaning'),
+  zh: z.string().describe(`${ZH}: the meaning`),
   en: z.string().describe('English meaning'),
-  nuance: z.string().describe('In Traditional Chinese: when/how to use it, register, nuance, common pitfalls'),
+  nuance: z.string().describe(`${ZH}: when/how to use it, register, nuance, common pitfalls`),
   politeness: z.enum(['casual', 'neutral', 'polite', 'keigo']),
   category: z.enum(CATEGORIES),
+  kind: z
+    .enum(CARD_KINDS)
+    .describe('word: `ja` is a single word or term, one dictionary entry (e.g. よしなに, 推し活, 照らし合わせる); phrase: a phrase, grammar pattern or sentence'),
   examples: z
-    .array(z.object({ ja: z.string(), reading: z.string(), zh: z.string() }))
+    .array(z.object({ ja: z.string(), reading: z.string(), zh: z.string().describe(`${ZH}: translation of \`ja\``) }))
     .min(2)
     .max(3)
     .describe('2-3 natural spoken example sentences'),
@@ -66,19 +86,53 @@ export const CardDraft = z.object({
     .array(z.object({ surface: z.string(), reading: z.string() }))
     .describe('Key vocabulary in dictionary form with hiragana reading, used for pitch-accent lookup; the head word first'),
   correction: z
-    .object({ original: z.string(), why: z.string() })
+    .object({
+      original: z.string().describe("The learner's original Japanese, unchanged"),
+      why: z.string().describe(`${ZH}, quoting Japanese only for the words in question: why the original sounded unnatural`),
+    })
     .nullable()
-    .describe('naturalize mode only: the learner original and, in Traditional Chinese, why it sounded unnatural; null otherwise'),
+    .describe('naturalize mode only: the learner original and why it sounded unnatural; null otherwise'),
 })
 export type CardDraft = z.infer<typeof CardDraft>
+
+// A card written elsewhere (/jp, MCP, ChatGPT): `kind` may be missing and is then guessed by the server.
+export const CardDraftInput = CardDraft.extend({ kind: CardDraft.shape.kind.optional() })
+export type CardDraftInput = z.infer<typeof CardDraftInput>
+
+// Guess for cards without a `kind`. Practice corrections and 我想說 / 幫我改 are sentences, 讀音 cards
+// are single words. A 查詞 card is a word when `ja` is its own head word, or is short with no
+// punctuation, no polite or だ ending, and (when it mixes in kanji or katakana) no particle inside.
+export function guessKind(mode: Mode, source: string | null, draft: Pick<CardDraft, 'ja' | 'words'>): CardKind {
+  if (source === 'reading') return 'word'
+  if (mode !== 'lookup') return 'phrase'
+  const ja = draft.ja.replace(/[（(][^）)]*[）)]/g, '').trim()
+  if (draft.words?.[0]?.surface === ja) return 'word'
+  if (!ja || ja.length > 8 || /[\s、。，,！？!?・〜~「」]/.test(ja) || /(だ|です|ます)$/.test(ja)) return 'phrase'
+  const allHiragana = /^[\u3041-\u309fー]+$/.test(ja)
+  return !allHiragana && /[をがはでとにへもの]/.test(ja.slice(1, -1)) ? 'phrase' : 'word'
+}
 
 export const SaveCardRequest = z.object({
   mode: z.enum(MODES),
   input: z.string().trim().min(1).max(2000),
   source: z.string().max(50).optional(),
-  draft: CardDraft,
+  draft: CardDraftInput,
 })
 export type SaveCardRequest = z.infer<typeof SaveCardRequest>
+
+// Content written ahead of time (e.g. by the /jp-daily skill) for the 今日 queue.
+// Saving the same source + date + slot again returns the existing item instead of adding one.
+export const PreparedFields = {
+  date: z.iso.date().describe("The learner's local date the item is for, YYYY-MM-DD"),
+  slot: z
+    .string()
+    .regex(/^[a-z0-9-]{1,30}$/)
+    .describe('Which item of the day, e.g. news, work, drill-1'),
+  source: z.string().regex(/^[a-z0-9-]{1,50}$/).default('claude-daily'),
+}
+
+// Set on prepared items; all null for items generated in the app.
+export type PreparedInfo = { source: string | null; preparedFor: string | null; openedAt: string | null }
 
 export type WordAccent = {
   surface: string
@@ -144,6 +198,15 @@ export const PracticeReply = z.object({
 export type PracticeReply = z.infer<typeof PracticeReply>
 
 export const StartPracticeRequest = z.object({ kind: z.enum(PRACTICE_KINDS).optional() })
+
+// A drill someone else already wrote, saved without calling the AI.
+export const SavePracticeRequest = z.object({
+  ...PreparedFields,
+  kind: z.enum(PRACTICE_KINDS),
+  theme: z.string().trim().min(1).max(60).describe('Seed theme, e.g. one of the THEMES in worker/lib/practice.ts'),
+  scenario: PracticeScenario,
+})
+export type SavePracticeRequest = z.infer<typeof SavePracticeRequest>
 export const PracticeTurnRequest = z.object({ text: z.string().trim().min(1).max(500) })
 
 export type PracticeTurn = {
@@ -155,7 +218,7 @@ export type PracticeTurn = {
   createdAt: string
 }
 
-export type PracticeSession = {
+export type PracticeSession = PreparedInfo & {
   id: string
   kind: PracticeKind
   theme: string

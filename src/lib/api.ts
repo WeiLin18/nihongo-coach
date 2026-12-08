@@ -1,4 +1,4 @@
-import type { Passage, PassageKind, SavedWord } from '@shared/reading'
+import type { Passage, PassageKind, PassageState, PassageSummary, SavedWord, UpdatePassageRequest } from '@shared/reading'
 import type {
   AskRequest,
   Card,
@@ -76,8 +76,8 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   return res
 }
 
-const json = (body: unknown): RequestInit => ({
-  method: 'POST',
+const json = (body: unknown, method = 'POST'): RequestInit => ({
+  method,
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
 })
@@ -85,7 +85,7 @@ const json = (body: unknown): RequestInit => ({
 export const api = {
   ask: async (req: AskRequest): Promise<Card> => (await request('/ask', json(req))).json(),
   cards: async (
-    params: { category?: string; q?: string; cursor?: string; limit?: string } = {},
+    params: { group?: string; kind?: string; category?: string; q?: string; cursor?: string; limit?: string } = {},
   ): Promise<{ cards: Card[]; nextCursor: string | null }> => {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][])
     return (await request(`/cards?${qs}`)).json()
@@ -108,8 +108,11 @@ export const api = {
   review: async (id: string, rating: ReviewRating): Promise<ReviewStats> =>
     (await request(`/review/${id}?${reviewQuery()}`, json({ rating }))).json(),
   tts: async (req: TtsRequest): Promise<Blob> => (await request('/tts', json(req))).blob(),
-  passages: async (): Promise<Pick<Passage, 'id' | 'kind' | 'title' | 'topic' | 'createdAt'>[]> =>
-    (await request('/reading')).json(),
+  // Every passage, archived ones too: the 讀音 list filters and counts them on the device.
+  passages: async (): Promise<PassageSummary[]> => (await request('/reading?status=all&limit=500')).json(),
+  updatePassage: async (id: string, req: UpdatePassageRequest): Promise<PassageState> =>
+    (await request(`/reading/${id}`, json(req, 'PATCH'))).json(),
+  archiveReadPassages: async (): Promise<string[]> => (await (await request('/reading/archive-read', { method: 'POST' })).json()).ids,
   passage: async (id: string): Promise<Passage> => (await request(`/reading/${id}`)).json(),
   newPassage: async (kind?: PassageKind): Promise<Passage> => (await request('/reading', json({ kind }))).json(),
   saveReadingCards: async (id: string, words: number[]): Promise<SavedWord[]> =>
@@ -130,7 +133,10 @@ export const api = {
 
 export type DeepPartial<T> = T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T
 
-export type PracticeSummary = Pick<PracticeSession, 'id' | 'kind' | 'scenario' | 'done' | 'createdAt'>
+export type PracticeSummary = Pick<
+  PracticeSession,
+  'id' | 'kind' | 'theme' | 'scenario' | 'done' | 'createdAt' | 'source' | 'preparedFor' | 'openedAt'
+> & { dailyKey: string | null }
 
 // Reads a streamJob response (worker/index.ts): onPartial gets the half-written JSON each time
 // more arrives; resolves with the data of the final `event`.
@@ -156,7 +162,8 @@ async function stream<P, T>(path: string, body: unknown, event: string, onPartia
         } catch {
           // not parseable yet; wait for more text
         }
-      } else if (name === event) return data
+      } else if (name === 'reset') text = ''
+      else if (name === event) return data
       else if (name === 'error') throw new Error(data)
     }
   }
