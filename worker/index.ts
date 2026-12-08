@@ -5,6 +5,7 @@ import { bearerAuth } from 'hono/bearer-auth'
 import { HTTPException } from 'hono/http-exception'
 import { streamSSE } from 'hono/streaming'
 import { cardToText } from '../shared/format'
+import { PageQuery } from '../shared/page'
 import {
   CARD_GROUPS,
   CARD_KINDS,
@@ -121,9 +122,11 @@ app.delete('/cards/:id', async (c) => {
 })
 
 // Conversation practice. POSTs that call the AI always stream (see streamJob).
+// ?cursor=&limit= (default 20), ?queue=YYYY-MM-DD (only that day's unopened prepared drills) → { items, nextCursor }.
 app.get('/practice', async (c) => {
-  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 10, 1), 50)
-  return c.json(await listPractice(c.env, limit))
+  const parsed = PageQuery.safeParse(c.req.query())
+  if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
+  return c.json(await listPractice(c.env, parsed.data))
 })
 
 app.post('/practice', async (c) => {
