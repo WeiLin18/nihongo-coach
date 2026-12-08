@@ -1,5 +1,67 @@
 [
   {
+    "mode": "naturalize",
+    "input": "明日の会議、ちょっと遅れるかもしれないです。",
+    "source": "practice",
+    "draft": {
+      "ja": "明日の会議、少し遅れて参加するかもしれません。",
+      "reading": "あしたのかいぎ、すこしおくれてさんかするかもしれません。",
+      "zh": "明天的會議我可能會晚一點加入。",
+      "en": "I might join tomorrow's meeting a little late.",
+      "nuance": "跟同事或主管報告時，「遅れて参加する」比只說「遅れる」更清楚是晚到而不是缺席；「かもしれません」比「かもしれないです」自然。",
+      "politeness": "polite",
+      "category": "工作・會議",
+      "kind": "phrase",
+      "examples": [
+        { "ja": "今日は5分ほど遅れて参加します。", "reading": "きょうはごふんほどおくれてさんかします。", "zh": "今天我會晚 5 分鐘左右加入。" },
+        { "ja": "途中から参加しても大丈夫ですか？", "reading": "とちゅうからさんかしてもだいじょうぶですか？", "zh": "中途加入也可以嗎？" }
+      ],
+      "words": [{ "surface": "会議", "reading": "かいぎ" }, { "surface": "遅れる", "reading": "おくれる" }, { "surface": "参加", "reading": "さんか" }],
+      "correction": { "original": "明日の会議、ちょっと遅れるかもしれないです。", "why": "「ちょっと遅れる」聽起來可能是遲到很久或缺席，「かもしれないです」在工作場合略顯生硬。" }
+    }
+  },
+  {
+    "mode": "lookup",
+    "input": "賑わって",
+    "source": "reading",
+    "draft": {
+      "ja": "賑わう",
+      "reading": "にぎわう",
+      "zh": "熱鬧、人潮多",
+      "en": "to be crowded; to be lively",
+      "nuance": "用來形容店家、街道、活動人很多很熱鬧，常見於新聞和介紹文。\n出自讀音練習「週末の商店街」",
+      "politeness": "neutral",
+      "category": "購物",
+      "kind": "word",
+      "examples": [
+        { "ja": "週末の商店街は観光客で賑わっていた。", "reading": "しゅうまつのしょうてんがいはかんこうきゃくでにぎわっていた。", "zh": "週末的商店街擠滿了觀光客。" },
+        { "ja": "お祭りで駅前がすごく賑わってるね。", "reading": "おまつりでえきまえがすごくにぎわってるね。", "zh": "因為祭典，車站前好熱鬧喔。" }
+      ],
+      "words": [{ "surface": "賑わう", "reading": "にぎわう" }],
+      "correction": null
+    }
+  },
+  {
+    "mode": "lookup",
+    "input": "見応えがある",
+    "source": "claude-code",
+    "draft": {
+      "ja": "見応えがある",
+      "reading": "みごたえがある",
+      "zh": "很值得看、很有看頭",
+      "en": "worth seeing",
+      "nuance": "形容電影、展覽、比賽內容充實值得一看。口語和文章都常用。",
+      "politeness": "neutral",
+      "category": "社交・閒聊",
+      "examples": [
+        { "ja": "あの展示、思ったより見応えがあったよ。", "reading": "あのてんじ、おもったよりみごたえがあったよ。", "zh": "那個展覽比想像中更有看頭喔。" },
+        { "ja": "最終回は見応えがあった。", "reading": "さいしゅうかいはみごたえがあった。", "zh": "最後一集很值得看。" }
+      ],
+      "words": [{ "surface": "見応え", "reading": "みごたえ" }],
+      "correction": null
+    }
+  },
+  {
     "mode": "lookup",
     "input": "エモい",
     "source": "threads",

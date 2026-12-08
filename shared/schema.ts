@@ -22,6 +22,19 @@ export const CATEGORIES = [
   '其他',
 ] as const
 
+// Where a card came from: 我問的 (asked: 查詢 in the app, /jp, MCP, Shortcuts, ChatGPT) or 練習
+// (practice: 會話 corrections and 讀音 misread words). Derived from `source`, not stored.
+export const CARD_GROUPS = ['asked', 'practice'] as const
+export type CardGroup = (typeof CARD_GROUPS)[number]
+export const CARD_GROUP_LABELS: Record<CardGroup, string> = { asked: '我問的', practice: '練習' }
+export const PRACTICE_SOURCES = ['practice', 'reading']
+export const cardGroup = (source: string | null): CardGroup =>
+  source && PRACTICE_SOURCES.includes(source) ? 'practice' : 'asked'
+
+// Whether `ja` is a single word or term (單詞) or a phrase, grammar pattern or sentence.
+export const CARD_KINDS = ['word', 'phrase'] as const
+export type CardKind = (typeof CARD_KINDS)[number]
+
 export const AskRequest = z.object({
   mode: z.enum(MODES),
   text: z.string().trim().min(1).max(2000),
@@ -61,6 +74,9 @@ export const CardDraft = z.object({
   nuance: z.string().describe(`${ZH}: when/how to use it, register, nuance, common pitfalls`),
   politeness: z.enum(['casual', 'neutral', 'polite', 'keigo']),
   category: z.enum(CATEGORIES),
+  kind: z
+    .enum(CARD_KINDS)
+    .describe('word: `ja` is a single word or term, one dictionary entry (e.g. よしなに, 推し活, 照らし合わせる); phrase: a phrase, grammar pattern or sentence'),
   examples: z
     .array(z.object({ ja: z.string(), reading: z.string(), zh: z.string().describe(`${ZH}: translation of \`ja\``) }))
     .min(2)
@@ -79,11 +95,28 @@ export const CardDraft = z.object({
 })
 export type CardDraft = z.infer<typeof CardDraft>
 
+// A card written elsewhere (/jp, MCP, ChatGPT): `kind` may be missing and is then guessed by the server.
+export const CardDraftInput = CardDraft.extend({ kind: CardDraft.shape.kind.optional() })
+export type CardDraftInput = z.infer<typeof CardDraftInput>
+
+// Guess for cards without a `kind`. Practice corrections and 我想說 / 幫我改 are sentences, 讀音 cards
+// are single words. A 查詞 card is a word when `ja` is its own head word, or is short with no
+// punctuation, no polite or だ ending, and (when it mixes in kanji or katakana) no particle inside.
+export function guessKind(mode: Mode, source: string | null, draft: Pick<CardDraft, 'ja' | 'words'>): CardKind {
+  if (source === 'reading') return 'word'
+  if (mode !== 'lookup') return 'phrase'
+  const ja = draft.ja.replace(/[（(][^）)]*[）)]/g, '').trim()
+  if (draft.words?.[0]?.surface === ja) return 'word'
+  if (!ja || ja.length > 8 || /[\s、。，,！？!?・〜~「」]/.test(ja) || /(だ|です|ます)$/.test(ja)) return 'phrase'
+  const allHiragana = /^[\u3041-\u309fー]+$/.test(ja)
+  return !allHiragana && /[をがはでとにへもの]/.test(ja.slice(1, -1)) ? 'phrase' : 'word'
+}
+
 export const SaveCardRequest = z.object({
   mode: z.enum(MODES),
   input: z.string().trim().min(1).max(2000),
   source: z.string().max(50).optional(),
-  draft: CardDraft,
+  draft: CardDraftInput,
 })
 export type SaveCardRequest = z.infer<typeof SaveCardRequest>
 
