@@ -18,6 +18,11 @@
   ],
   // Optional TTS cache. Enable R2 in the dashboard, run `npx wrangler r2 bucket create nihongo-coach-audio`, then uncomment.
   // "r2_buckets": [{ "binding": "AUDIO", "bucket_name": "nihongo-coach-audio" }],
+  // Per signed-in user, and per IP address for wrong tokens (worker/lib/auth.ts). period is 10 or 60 seconds.
+  "ratelimits": [
+    { "name": "API_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "AUTH_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
+  ],
   "vars": {
     "OPENAI_MODEL_LOOKUP": "gpt-5.4-mini",
     "OPENAI_MODEL_ZH2JA": "gpt-5.5",

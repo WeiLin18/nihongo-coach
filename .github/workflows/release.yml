@@ -66,6 +66,8 @@ jobs:
         run: node scripts/check-pitch.ts
       - name: Migration numbering check
         run: node scripts/check-migrations.ts
+      - name: Account isolation check
+        run: node scripts/check-isolation.ts
 
   release:
     needs: verify

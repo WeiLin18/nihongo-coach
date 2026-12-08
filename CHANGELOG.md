@@ -6,6 +6,20 @@ How releases are cut and deployed: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Accounts for friends**: `npm run user:add -- <name>` makes an invited account and prints its app token and MCP token once (only SHA-256 hashes are stored); `user:list` and `user:disable` manage them, against the local database unless `--remote` is given. Each account has its own cards, drills, passages and review schedule, and cannot read, change, review or delete another's, through the API or MCP. The owner's `APP_TOKEN` and `MCP_TOKEN` work as before. See "Invite a friend" in the README.
+- **Friends bring their own OpenAI API key**: an invited account pastes its key in 設定; it stays on the device, is sent with AI requests in `X-OpenAI-Key`, and is not stored or logged by the Worker. The owner's OpenAI key is never used for a friend. Without a key the AI routes answer 403 with a message in Chinese, and a rejected key or an empty balance is reported in Chinese too.
+- **設定 shows the account**: who is signed in (站主 or 受邀帳號), with the token checked on save. Pasting another token switches account. `GET /api/me` returns the account.
+- **Learner profile**: `user:add --profile "…"` stores one line about the learner that the card, drill and passage prompts use in place of the built-in description of the owner.
+- **Rate limit**: 120 requests a minute per account on `/api/*` and `/mcp/*`, and 10 wrong tokens a minute per IP address (Workers Rate Limiting bindings).
+- `scripts/check-isolation.ts` runs the Worker in Miniflare with two friends and the owner and checks that no account reaches another's data; it is part of `npm run check` and CI.
+
+### Changed
+
+- Migration `0008` adds the `users` table and a `user_id` column (default `owner`) with an index to `cards`, `review_logs`, `passages` and `practice_sessions`. Existing rows become the owner's through the column default, so no row is rewritten; building the four indexes writes about one row per existing row.
+- `POST /api/practice/prepared` and `POST /api/reading/prepared` (`/jp-daily`) are owner-only: 403 for an invited account.
+
 ## [0.9.0] - 2026-12-08
 
 ### Added

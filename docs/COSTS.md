@@ -1,6 +1,6 @@
 # What it costs to run
 
-Checked on 2026-11-05 for one person using the app every day. Each number is marked:
+Checked on 2026-11-05 for one person using the app every day. Invited friends (added 2026-12) call OpenAI with their own API key, so they add nothing to the owner's OpenAI bill; see "Invited friends" below. Each number is marked:
 
 - **measured**: read from a dashboard, an API or a real request
 - **estimated**: worked out from measured token counts and the official price list
@@ -63,10 +63,17 @@ Real use so far is lower than the typical row: $2.16 in the last 30 days (measur
 
 **GitHub Actions**: free on standard runners for public repositories.
 
+## Invited friends
+
+- **OpenAI**: a friend's cards, drills, passages and voice input are sent with the friend's own key and billed to their account. The owner's `OPENAI_API_KEY` is used only for the owner's token. A friend with no key gets a 403 and no call is made.
+- **Azure Speech**: friends' 🔊 clips use the owner's key. On F0 this cannot be billed; each distinct clip is synthesized once and then served from the cache.
+- **D1**: their rows are in the owner's database. One card is a few rows written, far from the 100,000 a day.
+- **Rate limit**: the Worker allows 120 requests a minute per account and 10 wrong tokens a minute per IP address (Workers Rate Limiting bindings in `wrangler.jsonc`).
+
 ## Recommendations
 
 1. **Set a hard spend limit in OpenAI**, for example $20 a month, and an alert at about $10. Without one, a leaked `APP_TOKEN` lets anyone call gpt-5.5 at up to 1.35M tokens a day on the Build tier. With prepaid credits and auto-reload, the loss stops only when the credits and the reload allowance run out.
 2. **Keep the tokens secret.** The repo is public. `APP_TOKEN` and `MCP_TOKEN` are only in `.dev.vars` and Cloudflare secrets, which git ignores. Rotate them with `npx wrangler secret put` if one is ever shared.
-3. **Add a rate limit to `/api/*`** (for example the Workers Rate Limiting binding), so one stolen token cannot send thousands of requests a minute. The Worker has none today.
+3. **Rate limit**: done. `/api/*` and `/mcp/*` allow 120 requests a minute per account, so a stolen owner token is capped at that rate; the hard spend limit in step 1 is still what bounds the cost. A stolen friend token cannot spend the owner's OpenAI credits at all; disable it with `npm run user:disable -- <name> --remote`.
 4. **Keep Azure Speech on F0.** It covers far more 🔊 clips than one person plays, and it cannot be billed.
 5. **Cheaper models are optional.** Moving Say it, Fix it and reading passages to gpt-5.4-mini would cut their cost by about 85%. At current use that saves well under $2 a month, so compare the Japanese quality before you switch. The model for each mode is a `wrangler.jsonc` var (`OPENAI_MODEL_*`).

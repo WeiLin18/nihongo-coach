@@ -7,11 +7,16 @@ A personal Japanese-learning PWA: Vite + React front end, Hono Worker on Cloudfl
 ## Development flow
 
 - Branch from `main` (`feat/…`, `fix/…`, `claude/…`) and open a PR into `main`. Merging to `main` does not deploy.
-- Run `npm run check` before opening a PR. It is what CI runs: lint, `tsc -b` + build, `scripts/check-pitch.ts`, `scripts/check-migrations.ts`.
+- Run `npm run check` before opening a PR. It is what CI runs: lint, `tsc -b` + build, `scripts/check-pitch.ts`, `scripts/check-migrations.ts`, `scripts/check-isolation.ts`.
 - Every user-facing change adds a line under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog: Added / Changed / Fixed, with the commit hash when known). This section becomes the GitHub Release notes as written.
 - Keep `README.md` and `README.zh-TW.md` in step when either changes.
 - Colours: dark mode remaps the Tailwind shades the app uses in `src/index.css`, so a `text-gray-500` adapts on its own. Use `bg-page` / `bg-raised` instead of `bg-white`, and add a shade you newly use to that remap (or give it a `dark:` variant).
 - Try UI changes in demo mode (`npm run demo`, port 5174) or `npm run dev` (port 5173); see `.claude/launch.json`.
+
+## Accounts
+
+- Every table with user data has a `user_id`, and every query in `worker/lib/` filters on `env.user.id` (`AppEnv` in `worker/lib/auth.ts`). A new table or query must do the same; add a case to `scripts/check-isolation.ts`.
+- The owner signs in with `APP_TOKEN` / `MCP_TOKEN` and has the fixed id `owner`. Invited friends are rows in `users` (`scripts/users.ts`) and call OpenAI with their own key, sent per request and never stored or logged.
 
 ## Database
 

@@ -33,6 +33,30 @@ export function setToken(token: string) {
   }
 }
 
+// A friend's own OpenAI API key. It stays on this device and is sent only with requests that
+// may call the AI; the server uses it for that request and does not store it.
+const OPENAI_KEY = 'nihongo-coach-openai-key'
+
+export function getOpenAiKey(): string {
+  try {
+    return localStorage.getItem(OPENAI_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setOpenAiKey(key: string) {
+  try {
+    if (key) localStorage.setItem(OPENAI_KEY, key)
+    else localStorage.removeItem(OPENAI_KEY)
+  } catch {
+    // private mode: the key cannot be kept
+  }
+}
+
+// The account a token belongs to. A friend (needsOpenAiKey) brings their own OpenAI API key.
+export type Me = { id: string; name: string; role: 'owner' | 'friend'; needsOpenAiKey: boolean }
+
 const NEW_PER_DAY_KEY = 'nihongo-coach-new-per-day'
 
 export function getNewPerDay(): number {
@@ -65,9 +89,10 @@ export class ApiError extends Error {
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  const openAiKey = init.method && init.method !== 'GET' ? getOpenAiKey() : ''
   const res = await fetch(`/api${path}`, {
     ...init,
-    headers: { Authorization: `Bearer ${getToken()}`, ...init.headers },
+    headers: { Authorization: `Bearer ${getToken()}`, ...(openAiKey && { 'X-OpenAI-Key': openAiKey }), ...init.headers },
   })
   if (res.status === 401) throw new ApiError('Token 錯誤，請從右上角 ☰ → 設定 重新輸入', 401)
   if (!res.ok) {
@@ -90,6 +115,7 @@ const query = (params: Record<string, string | number | undefined>) =>
   new URLSearchParams(Object.entries(params).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)]])))
 
 export const api = {
+  me: async (): Promise<Me> => (await request('/me')).json(),
   ask: async (req: AskRequest): Promise<Card> => (await request('/ask', json(req))).json(),
   cards: async (
     params: { group?: string; kind?: string; category?: string; q?: string; cursor?: string; limit?: string } = {},

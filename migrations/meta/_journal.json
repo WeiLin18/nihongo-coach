@@ -57,6 +57,13 @@
       "when": 1796710254939,
       "tag": "0007_polite_blazing_skull",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796739869454,
+      "tag": "0008_rapid_thunderbolt_ross",
+      "breakpoints": true
     }
   ]
 }

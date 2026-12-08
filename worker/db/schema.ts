@@ -2,10 +2,40 @@ import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from
 import type { CardDraft, CardKind, Mode, PracticeKind, PracticeReply, PracticeScenario, WordAccent } from '../../shared/schema'
 import type { PassageDraft, PassageKind } from '../../shared/reading'
 
+// The owner signs in with the APP_TOKEN / MCP_TOKEN secrets and has no row here; rows are invited friends.
+// Every row written before accounts existed belongs to the owner, hence the column default.
+export const OWNER_ID = 'owner'
+const userId = () => text('user_id').notNull().default(OWNER_ID)
+
+// Invited accounts (see scripts/users.ts). Only SHA-256 hashes of the tokens are stored.
+export const users = sqliteTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    // Bearer token for /api.
+    tokenHash: text('token_hash').notNull(),
+    // Path token for /mcp/<token>.
+    mcpTokenHash: text('mcp_token_hash'),
+    // owner uses the server's OpenAI key; friend sends their own key with each request.
+    role: text('role').$type<'owner' | 'friend'>().notNull().default('friend'),
+    // One line about the learner (level, job, where they live) for the AI prompts; null = the default learner.
+    profile: text('profile'),
+    disabled: integer('disabled', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('users_name_idx').on(t.name),
+    uniqueIndex('users_token_idx').on(t.tokenHash),
+    uniqueIndex('users_mcp_token_idx').on(t.mcpTokenHash),
+  ],
+)
+
 export const cards = sqliteTable(
   'cards',
   {
     id: text('id').primaryKey(),
+    userId: userId(),
     mode: text('mode').$type<Mode>().notNull(),
     source: text('source'),
     input: text('input').notNull(),
@@ -33,6 +63,7 @@ export const cards = sqliteTable(
     index('cards_kind_idx').on(t.kind),
     index('cards_created_idx').on(t.createdAt),
     index('cards_due_idx').on(t.dueAt),
+    index('cards_user_created_idx').on(t.userId, t.createdAt),
   ],
 )
 
@@ -41,6 +72,8 @@ export const reviewLogs = sqliteTable(
   'review_logs',
   {
     id: text('id').primaryKey(),
+    // Same as the card's owner; kept here so the stats queries need no join.
+    userId: userId(),
     cardId: text('card_id')
       .notNull()
       .references(() => cards.id, { onDelete: 'cascade' }),
@@ -55,7 +88,10 @@ export const reviewLogs = sqliteTable(
     learningSteps: integer('learning_steps').notNull(),
     reviewedAt: text('reviewed_at').notNull(),
   },
-  (t) => [index('review_logs_reviewed_idx').on(t.reviewedAt), index('review_logs_card_idx').on(t.cardId)],
+  (t) => [
+    index('review_logs_reviewed_idx').on(t.reviewedAt), index('review_logs_card_idx').on(t.cardId),
+    index('review_logs_user_reviewed_idx').on(t.userId, t.reviewedAt),
+  ],
 )
 
 // Pitch-accent dictionary, imported with scripts/import-accents.ts
@@ -77,6 +113,7 @@ const prepared = {
   // The day it is meant for (YYYY-MM-DD, the learner's local date); shown in the 今日 queue that day.
   preparedFor: text('prepared_for'),
   // `${source}:${preparedFor}:${slot}`, unique, so saving the same slot twice keeps one row.
+  // Only the owner saves prepared content, so the key does not need the user in it.
   dailyKey: text('daily_key'),
   // First time the learner opened it; prepared items leave the 今日 queue once opened.
   openedAt: text('opened_at'),
@@ -87,6 +124,7 @@ export const passages = sqliteTable(
   'passages',
   {
     id: text('id').primaryKey(),
+    userId: userId(),
     kind: text('kind').$type<PassageKind>().notNull(),
     topic: text('topic').notNull(),
     draft: text('draft', { mode: 'json' }).$type<PassageDraft>().notNull(),
@@ -99,14 +137,20 @@ export const passages = sqliteTable(
     // When the learner archived it; archived passages leave the main list but still count as recent topics.
     archivedAt: text('archived_at'),
   },
-  (t) => [index('passages_created_idx').on(t.createdAt), uniqueIndex('passages_daily_key_idx').on(t.dailyKey)],
+  (t) => [
+    index('passages_created_idx').on(t.createdAt),
+    uniqueIndex('passages_daily_key_idx').on(t.dailyKey),
+    index('passages_user_created_idx').on(t.userId, t.createdAt),
+  ],
 )
 
 // Conversation practice: one row per drill, one per learner reply.
+// A turn belongs to whoever owns its session, so practice_turns has no user_id.
 export const practiceSessions = sqliteTable(
   'practice_sessions',
   {
     id: text('id').primaryKey(),
+    userId: userId(),
     kind: text('kind').$type<PracticeKind>().notNull(),
     // The seed theme picked by the server (e.g. レビュー依頼), used to avoid recent repeats.
     theme: text('theme').notNull(),
@@ -115,7 +159,11 @@ export const practiceSessions = sqliteTable(
     createdAt: text('created_at').notNull(),
     ...prepared,
   },
-  (t) => [index('practice_sessions_created_idx').on(t.createdAt), uniqueIndex('practice_sessions_daily_key_idx').on(t.dailyKey)],
+  (t) => [
+    index('practice_sessions_created_idx').on(t.createdAt),
+    uniqueIndex('practice_sessions_daily_key_idx').on(t.dailyKey),
+    index('practice_sessions_user_created_idx').on(t.userId, t.createdAt),
+  ],
 )
 
 export const practiceTurns = sqliteTable(

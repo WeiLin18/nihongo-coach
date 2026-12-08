@@ -120,6 +120,7 @@ Every saved card (app, `/jp`, MCP) joins the queue automatically. Due cards come
 - **Uses your subscription on the computer**: the Claude Code [`/jp` skill](#use-your-subscription-on-the-computer-the-jp-skill) writes the card and saves it to the app, with no API cost.
 - **Practice ready every morning**: the [`/jp-daily` skill](#daily-practice-from-your-subscription-the-jp-daily-skill) prepares a news passage, a work passage, and 1–2 drills, marked 今日 in the app.
 - **Claude mobile app**: an [MCP connector](#claude-mobile-app-mcp-connector) lets Claude save cards from any conversation.
+- **Friends**: [invite a friend](#invite-a-friend) with their own token. Their cards, drills and reviews are separate from yours, and they pay for their own AI use.
 
 ## Architecture
 
@@ -220,6 +221,37 @@ After the first deploy, releases are automated: `npm run release -- minor` tags 
 
 On the iPhone, open the deployed URL in Safari → Share → Add to Home Screen. Then set up the shortcuts in [docs/ios-shortcuts.md](docs/ios-shortcuts.md) (written in Chinese).
 
+## Invite a friend
+
+Each person gets their own account: their cards, drills, passages and review schedule are separate, and nobody can read or change another account's data. There is no sign-up page; you make a token and send it to them.
+
+```bash
+npm run user:add -- alice --remote --profile "JLPT N3, designer in Osaka, from Taiwan"
+```
+
+This prints two tokens **once** (only their SHA-256 hashes are stored): an app token and an MCP token. Send them to your friend over a private channel. Without `--remote` the command uses the local dev database, and with `--demo` the demo one.
+
+What your friend does:
+
+1. Opens the app, pastes the app token in 設定. The page shows which account is signed in; pasting another token switches account.
+2. Pastes **their own OpenAI API key** in the same page. Friends do not use your OpenAI key: every card, drill, passage and voice input they make is billed to their OpenAI account. The key stays in their browser and is sent with each AI request; the Worker passes it to OpenAI and does not store or log it. Without a key they can still read, review and save cards through MCP.
+3. Optionally adds the MCP connector with `https://<host>/mcp/<their MCP token>`.
+
+Things to tell them, and to know yourself:
+
+- **Their data is stored in your database**, and you can read it (`wrangler d1`, backups). Their OpenAI key passes through your Worker, so they are trusting you with it.
+- `--profile` is one line about the learner (level, job, where they live). The AI prompts use it instead of the built-in description of the owner. Explanations are in Traditional Chinese for everyone.
+- 🔊 audio uses your Azure Speech key (the free F0 tier cannot be billed). `/jp-daily` prepared content is the owner's only.
+- Requests are rate limited: 120 a minute per account, and 10 wrong tokens a minute per IP address.
+
+```bash
+npm run user:list -- --remote            # names, status, card counts
+npm run user:disable -- alice --remote   # tokens stop working at once; data is kept
+node scripts/users.ts enable alice --remote
+```
+
+Your own `APP_TOKEN` and `MCP_TOKEN` keep working as before; the owner has no row in `users`.
+
 ## Use your subscription on the computer: the `/jp` skill
 
 In Claude Code or Codex, the `/jp` skill makes cards on your subscription instead of the API. They are saved to the app like any other card and show up on the phone.
@@ -271,7 +303,7 @@ It saves to production (`APP_URL`, `APP_TOKEN` in `.prod.vars`), which needs a r
 
 ## Claude mobile app: MCP connector
 
-The Worker serves an MCP server at `/mcp/<MCP_TOKEN>` (Streamable HTTP, stateless) with two tools:
+The Worker serves an MCP server at `/mcp/<MCP_TOKEN>` (an invited friend uses their own MCP token in the path) (Streamable HTTP, stateless) with two tools:
 
 - `save_card`: Claude writes the card following the app's rules and saves it; the server adds accents (source `claude-app`, or `chatgpt` with `?source=chatgpt`)
 - `list_cards`: reads recently saved cards, optionally filtered by category, group (asked or practice), single words only, or text
@@ -301,7 +333,7 @@ After a drill, send 「存卡」 in a text chat and the corrections are saved as
 
 ## API
 
-Every route needs `Authorization: Bearer <APP_TOKEN>`.
+Every route needs `Authorization: Bearer <token>`: the owner's `APP_TOKEN` or an [invited friend's](#invite-a-friend) token. Each account only sees its own data. A friend's AI routes also need their OpenAI key in `X-OpenAI-Key` (403 without it); `/practice/prepared` and `/reading/prepared` are owner-only. `GET /api/me` returns `{ id, name, role, needsOpenAiKey }`.
 
 | Method | Path | Description |
 |---|---|---|
