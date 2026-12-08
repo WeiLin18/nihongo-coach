@@ -1,5 +1,5 @@
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import type { CardDraft, Mode, PracticeKind, PracticeReply, PracticeScenario, WordAccent } from '../../shared/schema'
+import type { CardDraft, CardKind, Mode, PracticeKind, PracticeReply, PracticeScenario, WordAccent } from '../../shared/schema'
 import type { PassageDraft, PassageKind } from '../../shared/reading'
 
 export const cards = sqliteTable(
@@ -11,6 +11,8 @@ export const cards = sqliteTable(
     input: text('input').notNull(),
     ja: text('ja').notNull(),
     category: text('category').notNull(),
+    // word | phrase; null on cards saved before it existed until scripts/backfill-kind.ts runs.
+    kind: text('kind').$type<CardKind>(),
     draft: text('draft', { mode: 'json' }).$type<CardDraft>().notNull(),
     wordAccents: text('word_accents', { mode: 'json' }).$type<WordAccent[]>().notNull(),
     createdAt: text('created_at').notNull(),
@@ -28,6 +30,7 @@ export const cards = sqliteTable(
   },
   (t) => [
     index('cards_category_idx').on(t.category),
+    index('cards_kind_idx').on(t.kind),
     index('cards_created_idx').on(t.createdAt),
     index('cards_due_idx').on(t.dueAt),
   ],

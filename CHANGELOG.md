@@ -6,6 +6,11 @@ How releases are cut and deployed: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- **卡片 groups**: the 卡片 tab has a 全部 / 我問的 / 練習 switch. 我問的 is everything you asked (查詢 in the app, `/jp`, MCP, Shortcuts, ChatGPT); 練習 is cards saved from 會話 corrections and 讀音 misread words, which now show 會話練習 / 讀音練習 instead of the mode. Category chips work inside each group. `GET /api/cards` takes `?group=asked|practice`, and the MCP `list_cards` tool takes `group`.
+- **單詞 label**: cards whose Japanese is a single word or term get a 單詞 badge, with a 單詞 filter chip in 卡片. The AI now sets `kind` (`word` | `phrase`) on each card; it is optional for `POST /api/cards`, MCP and ChatGPT, and the server guesses it when missing. `GET /api/cards` takes `?kind=word`, and MCP `list_cards` takes `words_only`. Migration `0007` adds a `kind` column to `cards`; run `node scripts/backfill-kind.ts --remote --apply` once after deploying to label existing cards (one row written per card).
+
 ## [0.7.1] - 2026-11-19
 
 ### Fixed

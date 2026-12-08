@@ -1,6 +1,6 @@
-import { and, desc, eq, like, lt, or, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, like, lt, not, or, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
-import type { Card, SaveCardRequest } from '../../shared/schema'
+import { guessKind, PRACTICE_SOURCES, type Card, type CardGroup, type CardKind, type SaveCardRequest } from '../../shared/schema'
 import { cards } from '../db/schema'
 import { lookupAccents } from './accent'
 
@@ -12,20 +12,25 @@ export const toCard = (r: Row): Card => ({
   mode: r.mode,
   source: r.source,
   input: r.input,
+  kind: r.kind ?? r.draft.kind ?? guessKind(r.mode, r.source, r.draft),
   wordAccents: r.wordAccents,
   createdAt: r.createdAt,
 })
 
 export async function saveCard(env: Env, input: SaveCardRequest): Promise<Card> {
+  const source = input.source ?? null
+  const kind = input.draft.kind ?? guessKind(input.mode, source, input.draft)
+  const draft = { ...input.draft, kind }
   const row: Row = {
     id: crypto.randomUUID(),
     mode: input.mode,
-    source: input.source ?? null,
+    source,
     input: input.input,
-    ja: input.draft.ja,
-    category: input.draft.category,
-    draft: input.draft,
-    wordAccents: await lookupAccents(env.DB, input.draft.words),
+    ja: draft.ja,
+    category: draft.category,
+    kind,
+    draft,
+    wordAccents: await lookupAccents(env.DB, draft.words),
     createdAt: new Date().toISOString(),
     dueAt: null,
     stability: null,
@@ -42,13 +47,23 @@ export async function saveCard(env: Env, input: SaveCardRequest): Promise<Card> 
   return toCard(row)
 }
 
+// 練習 cards are those saved by practice (會話 corrections, 讀音 words); everything else is 我問的.
+export const groupFilter = (group: CardGroup): SQL | undefined =>
+  group === 'practice'
+    ? inArray(cards.source, PRACTICE_SOURCES)
+    : or(isNull(cards.source), not(inArray(cards.source, PRACTICE_SOURCES)))
+
+export type CardFilters = { category?: string; group?: CardGroup; kind?: CardKind; q?: string }
+
 // Newest first. `cursor` is the `nextCursor` of the previous page; it is null on the last page.
 export async function listCards(
   env: Env,
-  { category, q, cursor, limit = 200 }: { category?: string; q?: string; cursor?: string; limit?: number },
+  { category, group, kind, q, cursor, limit = 200 }: CardFilters & { cursor?: string; limit?: number },
 ): Promise<{ cards: Card[]; nextCursor: string | null }> {
   const filters: (SQL | undefined)[] = []
   if (category) filters.push(eq(cards.category, category))
+  if (group) filters.push(groupFilter(group))
+  if (kind) filters.push(eq(cards.kind, kind))
   if (q) filters.push(or(like(cards.ja, `%${q}%`), like(cards.input, `%${q}%`), like(cards.draft, `%${q}%`)))
   if (cursor) {
     const [createdAt, id] = cursor.split('|')

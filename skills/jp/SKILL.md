@@ -34,6 +34,7 @@ If nothing was given, ask what they want to look up or say.
 Read these two files in the project folder once per session and follow them exactly — they are the app's own prompt and schema:
 - `worker/lib/ai.ts`: the `SYSTEM` rules and `TASKS[mode]`
 - `shared/schema.ts`: the `CardDraft` fields, `CATEGORIES`, and limits (2–3 examples, dictionary-form `words`)
+  - `kind`: `word` when `ja` is a single word or term, `phrase` otherwise. The server guesses it if it is left out.
 
 Do not add pitch-accent marks; the server fills accents from its dictionary.
 
