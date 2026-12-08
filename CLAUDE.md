@@ -2,6 +2,8 @@
 
 A personal Japanese-learning PWA: Vite + React front end, Hono Worker on Cloudflare Workers, D1 with Drizzle. The repo is public.
 
+`AGENTS.md` (for Codex) is a symlink to this file, and `.agents/skills/release` links to `.claude/skills/release`. Edit the originals.
+
 ## Development flow
 
 - Branch from `main` (`feat/…`, `fix/…`, `claude/…`) and open a PR into `main`. Merging to `main` does not deploy.
