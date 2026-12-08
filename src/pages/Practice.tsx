@@ -1,12 +1,14 @@
 import { stripRuby } from '@shared/format'
 import { PRACTICE_KIND_LABELS, type PracticeKind, type PracticeReply, type PracticeSession, type PracticeTurn } from '@shared/schema'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { ListFooter } from '../components/ListFooter'
 import { Ruby } from '../components/Ruby'
 import { SpeakButton } from '../components/SpeakButton'
 import { TodayBadge } from '../components/TodayBadge'
 import { api, type DeepPartial, type PracticeSummary } from '../lib/api'
 import { localDate, shortDate, todayQueue } from '../lib/date'
+import { usePagedList } from '../lib/usePagedList'
 import { useRecorder } from '../lib/useRecorder'
 
 const VERDICTS = {
@@ -95,32 +97,34 @@ export function Practice() {
   const session = id && loaded?.id === id ? loaded : null
   const [draftScene, setDraftScene] = useState<DeepPartial<PracticeSession['scenario']> | null>(null)
   const [pending, setPending] = useState<{ text: string; reply: DeepPartial<PracticeReply> } | null>(null)
-  const [recent, setRecent] = useState<PracticeSummary[]>([])
-  // The list holds today's queue, so 開始 waits for it on the start screen.
-  const [listed, setListed] = useState(false)
+  // Today's prepared drills and the list of all drills, loaded while no drill is open.
+  const today = localDate()
+  const loadQueue = useCallback((cursor: string | undefined, limit: number) => api.practiceList({ queue: today, cursor, limit }), [today])
+  const queueList = usePagedList<PracticeSummary>({ name: 'practice-queue', key: today, load: loadQueue, active: !id, pageSize: 50, scroll: false })
+  const loadList = useCallback((cursor: string | undefined, limit: number) => api.practiceList({ cursor, limit }), [])
+  const list = usePagedList<PracticeSummary>({ name: 'practice', key: 'all', load: loadList, active: !id })
+  // 開始 waits for today's queue on the start screen.
+  const listed = queueList.items !== undefined || queueList.error !== ''
   const [text, setText] = useState('')
   const [busy, setBusy] = useState<'starting' | 'listening' | 'thinking' | null>(null)
   const [error, setError] = useState('')
 
-  // Load the session in the URL (e.g. from the recent list or after a reload).
+  // Load the session in the URL (e.g. from the list or after a reload).
   useEffect(() => {
-    if (!id)
-      api
-        .practiceList()
-        .then(setRecent, () => {})
-        .finally(() => setListed(true))
-    else if (loaded?.id !== id) api.practice(id).then(setSession, (e: Error) => setError(e.message))
+    if (id && loaded?.id !== id) api.practice(id).then(setSession, (e: Error) => setError(e.message))
   }, [id, loaded?.id])
 
   // Drills prepared for today come first; 開始 opens the first one of the chosen kind.
-  const queue = todayQueue(recent)
+  const queue = todayQueue(queueList.items ?? [])
   const next = queue.find((r) => !kind || r.kind === kind)
-  const older = recent.filter((r) => !queue.includes(r))
+  const older = (list.items ?? []).filter((r) => !queue.some((q) => q.id === r.id))
 
   async function start() {
     if (next) {
       // Opening it marks it used on the server; drop it here too so 換一題 moves on.
-      setRecent((list) => list.map((r) => (r.id === next.id ? { ...r, openedAt: new Date().toISOString() } : r)))
+      const opened = (items: PracticeSummary[]) => items.map((r) => (r.id === next.id ? { ...r, openedAt: new Date().toISOString() } : r))
+      queueList.mutate(opened)
+      list.mutate(opened)
       setError('')
       setParams({ id: next.id })
       return
@@ -313,6 +317,7 @@ export function Practice() {
               <span className="text-xs text-gray-400">{r.done ? shortDate(r.createdAt) : '進行中'}</span>
             </Link>
           ))}
+          <ListFooter list={list} shown={older.length} />
         </section>
       )}
     </div>

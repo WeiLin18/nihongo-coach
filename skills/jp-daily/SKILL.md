@@ -49,10 +49,11 @@ TOKEN=$(grep '^APP_TOKEN=' "$REPO/.prod.vars" | cut -d= -f2-)      # --local: "$
 ## 3. See what exists
 
 ```bash
-curl -sS "$APP_URL/api/reading?status=all" -H "Authorization: Bearer $TOKEN"
+curl -sS "$APP_URL/api/reading?status=all&limit=50" -H "Authorization: Bearer $TOKEN"
 curl -sS "$APP_URL/api/practice?limit=20" -H "Authorization: Bearer $TOKEN"
 ```
 
+- Both return the newest items as `{ items, nextCursor }` (a deployment from before paging returns a bare array). These are enough; no need to follow `nextCursor`.
 - Each item has `dailyKey` (`claude-daily:<date>:<slot>` for this skill). Skip slots already saved for the date,
   unless `--extra` was given. The saves are idempotent anyway, so a skipped check never makes duplicates.
 - Collect recent passage `topic`s and drill `scenario.title`s: new items must be clearly different.

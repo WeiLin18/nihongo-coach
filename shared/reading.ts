@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PageQuery } from './page'
 import { CATEGORIES, PreparedFields, type PreparedInfo } from './schema'
 
 export const PASSAGE_KINDS = ['conversation', 'news'] as const
@@ -79,13 +80,13 @@ export type PassageSummary = Pick<
   dailyKey: string | null
 }
 
-// GET /api/reading?status=… — omitted: everything except archived passages.
+// GET /api/reading?status=…&cursor=&limit= — status omitted: everything except archived passages.
 export const PASSAGE_STATUSES = ['unread', 'read', 'archived', 'all'] as const
 export type PassageStatus = (typeof PASSAGE_STATUSES)[number]
-export const PassageListQuery = z.object({
-  status: z.enum(PASSAGE_STATUSES).optional(),
-  limit: z.coerce.number().int().min(1).max(500).default(50),
-})
+export const PassageListQuery = PageQuery.extend({ status: z.enum(PASSAGE_STATUSES).optional() })
+
+// GET /api/reading/counts: passages per filter (unread and read leave out archived ones).
+export type PassageCounts = { unread: number; read: number; archived: number }
 
 export const UpdatePassageRequest = z
   .object({ read: z.boolean().optional(), archived: z.boolean().optional() })

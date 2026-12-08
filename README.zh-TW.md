@@ -306,7 +306,7 @@ ChatGPT 個人方案（Plus、Pro）不能接會寫入資料的自訂 MCP server
 | GET | `/api/cards?category=&group=&kind=&q=&cursor=&limit=` | 卡片列表，新的在前：`{ cards, nextCursor }`。`group=asked`（自己問的）或 `practice`（來源 `practice` 或 `reading`）；`kind=word` 只看單詞。把 `nextCursor` 當 `cursor` 帶回去拿下一頁（最後一頁為 `null`）；`limit` 預設 30、最多 100 |
 | POST | `/api/cards` | `{ mode, input, source?, draft }` 直接存一張已寫好的卡片（不呼叫 AI，給 `/jp` skill 用）；同樣支援 `?format=text` |
 | GET / DELETE | `/api/cards/:id` | 單張卡片 |
-| GET | `/api/practice?limit=` | 最近的會話練習 |
+| GET | `/api/practice?cursor=&limit=` | 會話練習，新的在前，一次一頁（`limit` 預設 20，最多 100）→ `{ items, nextCursor }`。把 `nextCursor` 當 `cursor` 傳回去拿下一頁；`?queue=YYYY-MM-DD` 只列那天還沒打開的備好題目 |
 | POST | `/api/practice` | `{ kind?: "work" \| "life" }` → 開始一題；SSE 串流，最後是 `session` 事件 |
 | POST | `/api/practice/prepared` | `{ date, slot, source?, kind, theme, scenario }` 直接存一題已寫好的會話（不呼叫 AI，給 `/jp-daily` 用）。新存回 201；同一個 `source` + `date` + `slot` 已存過則回 200 和原本那題 |
 | GET | `/api/practice/:id` | 單題與所有回合。打開備好的題目會把它移出「今日」；加 `?peek=1` 不會 |
@@ -314,7 +314,8 @@ ChatGPT 個人方案（Plus、Pro）不能接會寫入資料的自訂 MCP server
 | POST | `/api/practice/turns/:id/card` | 把該回合的修正存成卡片 |
 | POST | `/api/transcribe` | multipart `audio` → `{ text }` |
 | POST | `/api/tts` | `{ text, reading?, parts? }` → mp3。`reading`（單字）指定讀音和字典重音；`parts`（`[{ text, reading }]`，一句的分詞）指定讀音。沒設 `AZURE_SPEECH_KEY` 時回 501 |
-| GET / POST | `/api/reading` | 最近的讀音段落（`?status=unread\|read\|archived\|all`，預設不含封存；`?limit=`，預設 50）／`{ kind? }`（`conversation` 或 `news`，不填就輪流）→ 新段落 |
+| GET / POST | `/api/reading` | 讀音段落，新的在前，分頁方式同會話（`?status=unread\|read\|archived\|all`，預設不含封存；`?cursor=&limit=&queue=`）→ `{ items, nextCursor }`／`{ kind? }`（`conversation` 或 `news`，不填就輪流）→ 新段落 |
+| GET | `/api/reading/counts` | 各分類的段落數 → `{ unread, read, archived }`（未讀、已讀不含封存） |
 | POST | `/api/reading/prepared` | `{ date, slot, source?, kind, sourceUrl?, draft }` 直接存一篇已寫好的短文（不呼叫 AI，給 `/jp-daily` 用）。201／200 同會話 |
 | GET | `/api/reading/:id` | 單一段落。打開備好的短文會把它移出「今日」；加 `?peek=1` 不會 |
 | PATCH | `/api/reading/:id` | `{ read?, archived? }` 標記已讀／未讀、封存／取消封存 → `{ readAt, archivedAt }` |
