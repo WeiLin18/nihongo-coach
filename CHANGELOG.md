@@ -6,6 +6,8 @@ How releases are cut and deployed: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-08
+
 ### Added
 
 - **卡片 groups**: the 卡片 tab has a 全部 / 我問的 / 練習 switch. 我問的 is everything you asked (查詢 in the app, `/jp`, MCP, Shortcuts, ChatGPT); 練習 is cards saved from 會話 corrections and 讀音 misread words, which now show 會話練習 / 讀音練習 instead of the mode. Category chips work inside each group. `GET /api/cards` takes `?group=asked|practice`, and the MCP `list_cards` tool takes `group`. (fee2dd2)
@@ -121,7 +123,8 @@ Phase 1 MVP. Commit `a548a9f`.
 - iOS Shortcuts for the share sheet and screenshots (`docs/ios-shortcuts.md`).
 - Vite + React PWA and a Hono API on Cloudflare Workers with D1 (migration `0000_init`).
 
-[Unreleased]: https://github.com/WeiLin18/nihongo-coach/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/WeiLin18/nihongo-coach/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/WeiLin18/nihongo-coach/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.5.0...v0.6.0
