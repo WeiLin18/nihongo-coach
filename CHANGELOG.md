@@ -6,6 +6,8 @@ How releases are cut and deployed: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-08
+
 ### Added
 
 - **ChatGPT**: Project instructions for spoken drills in voice mode, and a ChatGPT Sites prompt for a private plugin that saves the corrections as cards through the MCP server. See [integrations/chatgpt/README.md](integrations/chatgpt/README.md).
@@ -134,7 +136,8 @@ Phase 1 MVP. Commit `a548a9f`.
 - iOS Shortcuts for the share sheet and screenshots (`docs/ios-shortcuts.md`).
 - Vite + React PWA and a Hono API on Cloudflare Workers with D1 (migration `0000_init`).
 
-[Unreleased]: https://github.com/WeiLin18/nihongo-coach/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/WeiLin18/nihongo-coach/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/WeiLin18/nihongo-coach/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/WeiLin18/nihongo-coach/compare/v0.6.0...v0.7.0
