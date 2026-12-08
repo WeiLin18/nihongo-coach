@@ -6,16 +6,19 @@ import {
   type Passage,
   type PassageKind,
   type PassageState,
+  type PassageCounts,
   type PassageStatus,
   type PassageSummary,
   type SavedWord,
   type SavePassageRequest,
   type UpdatePassageRequest,
 } from '../../shared/reading'
+import type { Page, PageQuery } from '../../shared/page'
 import type { CardDraft } from '../../shared/schema'
 import { cards, passages } from '../db/schema'
 import { parseStructured } from './ai'
 import { saveCard } from './cards'
+import { afterCursor, inQueue, newestFirst, toPage } from './page'
 
 const READING_SYSTEM = `You write short Japanese passages for kanji reading practice.
 The learner is a Taiwanese front-end engineer working in Tokyo, around JLPT N1. They read the passage aloud without furigana first, then check the readings.
@@ -192,9 +195,13 @@ const STATUS_FILTERS: Record<PassageStatus | 'default', SQL | undefined> = {
   all: undefined,
 }
 
-// Newest first. Without a status, archived passages are left out.
-export async function listPassages(env: Env, status?: PassageStatus, limit = 50): Promise<PassageSummary[]> {
-  return drizzle(env.DB)
+// Newest first, a page at a time. Without a status, archived passages are left out;
+// `queue` narrows it to the 今日 queue of that date.
+export async function listPassages(
+  env: Env,
+  { status, cursor, limit, queue }: PageQuery & { status?: PassageStatus },
+): Promise<Page<PassageSummary>> {
+  const rows = await drizzle(env.DB)
     .select({
       id: passages.id,
       kind: passages.kind,
@@ -210,9 +217,23 @@ export async function listPassages(env: Env, status?: PassageStatus, limit = 50)
       archivedAt: passages.archivedAt,
     })
     .from(passages)
-    .where(STATUS_FILTERS[status ?? 'default'])
-    .orderBy(desc(passages.createdAt))
-    .limit(limit)
+    .where(and(STATUS_FILTERS[status ?? 'default'], afterCursor(passages, cursor), inQueue(passages, queue)))
+    .orderBy(...newestFirst(passages))
+    .limit(limit + 1)
+  return toPage(rows, limit)
+}
+
+// How many passages each filter of the list holds (the list itself only loads a page at a time).
+export async function countPassages(env: Env): Promise<PassageCounts> {
+  const row = await drizzle(env.DB)
+    .select({
+      unread: sql<number>`coalesce(sum(${passages.readAt} is null and ${passages.archivedAt} is null), 0)`,
+      read: sql<number>`coalesce(sum(${passages.readAt} is not null and ${passages.archivedAt} is null), 0)`,
+      archived: sql<number>`coalesce(sum(${passages.archivedAt} is not null), 0)`,
+    })
+    .from(passages)
+    .get()
+  return row ?? { unread: 0, read: 0, archived: 0 }
 }
 
 // Marks a passage read/unread and archived/unarchived. Setting a flag that is already set keeps its first time.

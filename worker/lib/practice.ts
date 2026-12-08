@@ -11,9 +11,11 @@ import {
   type SavePracticeRequest,
 } from '../../shared/schema'
 import { stripRuby } from '../../shared/format'
+import type { PageQuery } from '../../shared/page'
 import { cards, practiceSessions, practiceTurns } from '../db/schema'
 import { draftCard, streamParsed, SYSTEM, type OnDelta } from './ai'
 import { saveCard, toCard } from './cards'
+import { afterCursor, inQueue, newestFirst, toPage } from './page'
 
 // A drill is the opening line plus this many learner replies at most, then a wrap-up.
 export const MAX_TURNS = 4
@@ -201,8 +203,9 @@ export async function getPractice(env: Env, id: string): Promise<PracticeSession
   return { ...session, turns }
 }
 
-export async function listPractice(env: Env, limit: number) {
-  return db(env)
+// Newest first, a page at a time; `queue` narrows it to the 今日 queue of that date.
+export async function listPractice(env: Env, { cursor, limit, queue }: PageQuery) {
+  const rows = await db(env)
     .select({
       id: practiceSessions.id,
       kind: practiceSessions.kind,
@@ -216,8 +219,10 @@ export async function listPractice(env: Env, limit: number) {
       dailyKey: practiceSessions.dailyKey,
     })
     .from(practiceSessions)
-    .orderBy(desc(practiceSessions.createdAt))
-    .limit(limit)
+    .where(and(afterCursor(practiceSessions, cursor), inQueue(practiceSessions, queue)))
+    .orderBy(...newestFirst(practiceSessions))
+    .limit(limit + 1)
+  return toPage(rows, limit)
 }
 
 // The line the learner was answering in turn `idx` (1-based).

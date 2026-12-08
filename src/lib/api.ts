@@ -1,4 +1,5 @@
-import type { Passage, PassageKind, PassageState, PassageSummary, SavedWord, UpdatePassageRequest } from '@shared/reading'
+import type { Page } from '@shared/page'
+import type { Passage, PassageCounts, PassageKind, PassageState, PassageStatus, PassageSummary, SavedWord, UpdatePassageRequest } from '@shared/reading'
 import type {
   AskRequest,
   Card,
@@ -82,6 +83,12 @@ const json = (body: unknown, method = 'POST'): RequestInit => ({
   body: JSON.stringify(body),
 })
 
+// ?cursor=&limit= of a paged list; `queue` (YYYY-MM-DD) asks for that day's 今日 queue only.
+export type PageParams = { cursor?: string; limit?: number; queue?: string }
+
+const query = (params: Record<string, string | number | undefined>) =>
+  new URLSearchParams(Object.entries(params).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)]])))
+
 export const api = {
   ask: async (req: AskRequest): Promise<Card> => (await request('/ask', json(req))).json(),
   cards: async (
@@ -109,7 +116,9 @@ export const api = {
     (await request(`/review/${id}?${reviewQuery()}`, json({ rating }))).json(),
   tts: async (req: TtsRequest): Promise<Blob> => (await request('/tts', json(req))).blob(),
   // Every passage, archived ones too: the 讀音 list filters and counts them on the device.
-  passages: async (): Promise<PassageSummary[]> => (await request('/reading?status=all&limit=500')).json(),
+  passages: async (params: PageParams & { status?: PassageStatus } = {}): Promise<Page<PassageSummary>> =>
+    (await request(`/reading?${query(params)}`)).json(),
+  passageCounts: async (): Promise<PassageCounts> => (await request('/reading/counts')).json(),
   updatePassage: async (id: string, req: UpdatePassageRequest): Promise<PassageState> =>
     (await request(`/reading/${id}`, json(req, 'PATCH'))).json(),
   archiveReadPassages: async (): Promise<string[]> => (await (await request('/reading/archive-read', { method: 'POST' })).json()).ids,
@@ -118,7 +127,7 @@ export const api = {
   saveReadingCards: async (id: string, words: number[]): Promise<SavedWord[]> =>
     (await request(`/reading/${id}/cards`, json({ words }))).json(),
 
-  practiceList: async (): Promise<PracticeSummary[]> => (await request('/practice')).json(),
+  practiceList: async (params: PageParams = {}): Promise<Page<PracticeSummary>> => (await request(`/practice?${query(params)}`)).json(),
   practice: async (id: string): Promise<PracticeSession> => (await request(`/practice/${id}`)).json(),
   startPractice: (kind: PracticeKind | undefined, onPartial: (s: DeepPartial<PracticeScenario>) => void): Promise<PracticeSession> =>
     stream('/practice', { kind }, 'session', onPartial),

@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { PassageListQuery, ReadingRequest, SavePassageRequest, SaveReadingCardsRequest, UpdatePassageRequest } from '../shared/reading'
 import {
   archiveReadPassages,
+  countPassages,
   generatePassage,
   getPassage,
   listPassages,
@@ -14,12 +15,16 @@ import {
 // Kanji reading practice, mounted at /api/reading (auth and errors are handled by the parent app).
 export const reading = new Hono<{ Bindings: Env }>()
 
-// ?status=unread|read|archived|all (omitted: everything but archived), ?limit= (default 50).
+// ?status=unread|read|archived|all (omitted: everything but archived), ?cursor=&limit= (default 20),
+// ?queue=YYYY-MM-DD (only that day's unopened prepared passages) → { items, nextCursor }.
 reading.get('/', async (c) => {
   const parsed = PassageListQuery.safeParse(c.req.query())
   if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
-  return c.json(await listPassages(c.env, parsed.data.status, parsed.data.limit))
+  return c.json(await listPassages(c.env, parsed.data))
 })
+
+// Passages per filter, for the list's filter chips. Registered before /:id.
+reading.get('/counts', async (c) => c.json(await countPassages(c.env)))
 
 // Archives every read passage at once; returns the ids archived.
 reading.post('/archive-read', async (c) => c.json({ ids: await archiveReadPassages(c.env) }))

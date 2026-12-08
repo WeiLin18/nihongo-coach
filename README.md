@@ -293,7 +293,7 @@ Every route needs `Authorization: Bearer <APP_TOKEN>`.
 | GET | `/api/cards?category=&q=&cursor=&limit=` | List cards, newest first: `{ cards, nextCursor }`. Pass `nextCursor` back as `cursor` for the next page (`null` on the last page); `limit` defaults to 30, max 100 |
 | POST | `/api/cards` | `{ mode, input, source?, draft }` saves an already-written card without calling the AI (used by `/jp`); also supports `?format=text` |
 | GET / DELETE | `/api/cards/:id` | One card |
-| GET | `/api/practice?limit=` | Recent conversation drills |
+| GET | `/api/practice?cursor=&limit=` | Conversation drills, newest first, a page at a time (`limit` default 20, max 100) → `{ items, nextCursor }`. Pass `nextCursor` back as `cursor` for the next page; `?queue=YYYY-MM-DD` lists only that day's unopened prepared drills |
 | POST | `/api/practice` | `{ kind?: "work" \| "life" }` → starts a drill; streams over SSE, ending with a `session` event |
 | POST | `/api/practice/prepared` | `{ date, slot, source?, kind, theme, scenario }` saves an already-written drill without calling the AI (used by `/jp-daily`). 201 when saved; 200 with the existing drill when `source` + `date` + `slot` was saved before |
 | GET | `/api/practice/:id` | One drill with its turns. Opening a prepared drill takes it out of the 今日 queue; `?peek=1` doesn't |
@@ -301,7 +301,8 @@ Every route needs `Authorization: Bearer <APP_TOKEN>`.
 | POST | `/api/practice/turns/:id/card` | Saves that turn's correction as a card |
 | POST | `/api/transcribe` | multipart `audio` → `{ text }` |
 | POST | `/api/tts` | `{ text, reading?, parts? }` → mp3. `reading` (one word) pins reading and dictionary accent; `parts` (`[{ text, reading }]`, a sentence's tokens) pins readings. 501 when `AZURE_SPEECH_KEY` is not set |
-| GET / POST | `/api/reading` | Recent reading passages (`?status=unread\|read\|archived\|all`, default: all but archived; `?limit=`, default 50) / `{ kind? }` (`conversation` or `news`; alternates when omitted) → a new passage |
+| GET / POST | `/api/reading` | Reading passages, newest first, paged like drills (`?status=unread\|read\|archived\|all`, default: all but archived; `?cursor=&limit=&queue=`) → `{ items, nextCursor }` / `{ kind? }` (`conversation` or `news`; alternates when omitted) → a new passage |
+| GET | `/api/reading/counts` | Passages per filter → `{ unread, read, archived }` (unread and read leave out archived ones) |
 | POST | `/api/reading/prepared` | `{ date, slot, source?, kind, sourceUrl?, draft }` saves an already-written passage without calling the AI (used by `/jp-daily`). 201 / 200 as for drills |
 | GET | `/api/reading/:id` | One passage. Opening a prepared passage takes it out of the 今日 queue; `?peek=1` doesn't |
 | PATCH | `/api/reading/:id` | `{ read?, archived? }` marks a passage read/unread and archived/unarchived → `{ readAt, archivedAt }` |

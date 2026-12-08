@@ -1,12 +1,22 @@
-import { KIND_LABELS, PASSAGE_KINDS, type Passage, type PassageKind, type PassageState, type PassageSummary } from '@shared/reading'
-import { Fragment, useEffect, useState } from 'react'
+import {
+  KIND_LABELS,
+  PASSAGE_KINDS,
+  type Passage,
+  type PassageCounts,
+  type PassageKind,
+  type PassageState,
+  type PassageSummary,
+} from '@shared/reading'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { ListFooter } from '../components/ListFooter'
 import { RubyParts } from '../components/Ruby'
 import { SpeakButton } from '../components/SpeakButton'
 import { TodayBadge } from '../components/TodayBadge'
 import { api } from '../lib/api'
 import { localDate, shortDate, todayQueue } from '../lib/date'
 import { rubyParts } from '../lib/furigana'
+import { usePagedList } from '../lib/usePagedList'
 import { useRecorder } from '../lib/useRecorder'
 
 export function Reading() {
@@ -26,6 +36,13 @@ type Filter = (typeof FILTERS)[number]['key']
 const matches = (p: PassageSummary, f: Filter) =>
   f === 'archived' ? !!p.archivedAt : !p.archivedAt && (f === 'all' || (f === 'read') === !!p.readAt)
 
+const statusOf = (p: Pick<PassageSummary, 'readAt' | 'archivedAt'>): keyof PassageCounts =>
+  p.archivedAt ? 'archived' : p.readAt ? 'read' : 'unread'
+
+// Kept across visits, so going back from a passage shows the same filter and counts at once.
+let lastFilter: Filter = 'all'
+let lastCounts: PassageCounts | null = null
+
 // After 封存並換一篇 on a passage, the list shows an undo toast for it.
 export type ReadingHomeState = { archived?: { id: string; title: string } }
 
@@ -38,11 +55,10 @@ function ReadingHome() {
   const navigate = useNavigate()
   const location = useLocation()
   const [kind, setKind] = useState<PassageKind | undefined>()
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<Filter>(() => lastFilter)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [recent, setRecent] = useState<PassageSummary[]>([])
-  const [loaded, setLoaded] = useState(false)
+  const [counts, setCounts] = useState(lastCounts)
   const [menu, setMenu] = useState<string | null>(null)
   const [confirmArchive, setConfirmArchive] = useState(false)
   // 封存並換一篇 on a passage lands here with that passage, to offer an undo.
@@ -51,12 +67,31 @@ function ReadingHome() {
     return archived ? { text: `已封存「${archived.title}」`, ids: [archived.id], archived: true } : null
   })
 
+  // Today's prepared passages, and the list under the chosen filter a page at a time (a new filter starts over).
+  const today = localDate()
+  const loadQueue = useCallback((cursor: string | undefined, limit: number) => api.passages({ status: 'unread', queue: today, cursor, limit }), [today])
+  const queueList = usePagedList<PassageSummary>({ name: 'reading-queue', key: today, load: loadQueue, pageSize: 50, scroll: false })
+  const loadList = useCallback(
+    (cursor: string | undefined, limit: number) => api.passages({ status: filter === 'all' ? undefined : filter, cursor, limit }),
+    [filter],
+  )
+  const list = usePagedList<PassageSummary>({ name: 'reading', key: filter, load: loadList })
+  // 開始 waits for today's queue.
+  const loaded = queueList.items !== undefined || queueList.error !== ''
+
   useEffect(() => {
-    api
-      .passages()
-      .then(setRecent, (e: Error) => setError(e.message))
-      .finally(() => setLoaded(true))
-  }, [])
+    lastFilter = filter
+  }, [filter])
+
+  const refreshCounts = useCallback(
+    () =>
+      api.passageCounts().then(
+        (c) => setCounts((lastCounts = c)),
+        () => {},
+      ),
+    [],
+  )
+  useEffect(() => void refreshCounts(), [refreshCounts])
 
   useEffect(() => {
     if (!toast) return
@@ -64,16 +99,29 @@ function ReadingHome() {
     return () => clearTimeout(t)
   }, [toast])
 
-  // Patches passages here at once, then on the server; reloads the list if that fails.
+  // Patches loaded passages and the counts here at once, then on the server. Reloads the list if that
+  // fails, or if some of the passages were not loaded (so they show up under the right filter).
   async function update(ids: string[], patch: Partial<PassageState>, send: () => Promise<unknown>) {
-    setRecent((list) => list.map((p) => (ids.includes(p.id) ? { ...p, ...patch } : p)))
+    const before = (list.items ?? []).filter((p) => ids.includes(p.id))
+    list.mutate((items) => items.map((p) => (ids.includes(p.id) ? { ...p, ...patch } : p)))
+    setCounts((c) => {
+      if (!c) return c
+      const next = { ...c }
+      for (const p of before) {
+        next[statusOf(p)]--
+        next[statusOf({ ...p, ...patch })]++
+      }
+      return next
+    })
     try {
       await send()
+      if (before.length < ids.length) list.reload()
     } catch (e) {
       setToast(null)
       setError((e as Error).message)
-      api.passages().then(setRecent, () => {})
+      list.reload()
     }
+    void refreshCounts()
   }
 
   // Drop the history state, so a reload does not offer the undo again.
@@ -92,11 +140,19 @@ function ReadingHome() {
     setToast({ text: archived ? `已封存「${p.title}」` : '已移回列表', ids: [p.id], archived })
   }
 
+  // Not every read passage is loaded, so the server says which ones it archived (for 復原).
   async function archiveAllRead() {
     setConfirmArchive(false)
-    const ids = recent.filter((p) => matches(p, 'read')).map((p) => p.id)
-    setToast({ text: `已封存 ${ids.length} 篇`, ids, archived: true })
-    await update(ids, { archivedAt: now() }, () => api.archiveReadPassages())
+    list.mutate((items) => items.map((p) => (matches(p, 'read') ? { ...p, archivedAt: now() } : p)))
+    setCounts((c) => c && { ...c, read: 0, archived: c.archived + c.read })
+    try {
+      const ids = await api.archiveReadPassages()
+      setToast({ text: `已封存 ${ids.length} 篇`, ids, archived: true })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    list.reload()
+    void refreshCounts()
   }
 
   function undo() {
@@ -105,11 +161,18 @@ function ReadingHome() {
   }
 
   // Passages prepared for today and not read yet come first; 開始 opens the first one of the chosen kind.
-  const queue = todayQueue(recent.filter((p) => !p.readAt && !p.archivedAt))
+  const queue = todayQueue((queueList.items ?? []).filter((p) => !p.readAt && !p.archivedAt))
   const next = queue.find((p) => !kind || p.kind === kind)
-  const older = recent.filter((p) => !queue.includes(p))
-  const shown = older.filter((p) => matches(p, filter))
-  const readCount = older.filter((p) => matches(p, 'read')).length
+  // The queue shows above the list, so its passages are left out of the list and its counts.
+  const shown = (list.items ?? []).filter((p) => !queue.some((q) => q.id === p.id) && matches(p, filter))
+  const readCount = counts?.read ?? 0
+  const countOf = (f: Filter) =>
+    counts &&
+    Math.max(
+      0,
+      f === 'all' ? counts.unread + counts.read - queue.length : f === 'unread' ? counts.unread - queue.length : counts[f],
+    )
+  const hasPassages = counts ? (countOf('all') ?? 0) + counts.archived > 0 : shown.length > 0 || filter !== 'all'
 
   async function generate() {
     if (next) return navigate(`/reading/${next.id}`)
@@ -168,7 +231,7 @@ function ReadingHome() {
             : '一段含易錯漢字的對話或新聞稿。先不看假名唸一遍，再顯示讀音，把唸錯的字存成卡片。'}
       </p>
 
-      {loaded && older.length > 0 && (
+      {hasPassages && (
         <section className="space-y-2.5">
           <h3 className="pt-2 text-sm font-semibold text-gray-500">短文</h3>
           <div className="flex flex-wrap gap-1.5">
@@ -179,7 +242,7 @@ function ReadingHome() {
                 aria-pressed={filter === f.key}
                 className={`h-8 rounded-full px-3 text-[13px] ${filter === f.key ? 'bg-gray-900 font-semibold text-white' : 'bg-gray-100 text-gray-600'}`}
               >
-                {f.label} {older.filter((p) => matches(p, f.key)).length}
+                {f.label} {countOf(f.key)}
               </button>
             ))}
           </div>
@@ -197,7 +260,9 @@ function ReadingHome() {
             <p className="text-[13px] text-gray-500">封存的短文不會出現在其他分類，出題時仍會避開這些主題。</p>
           )}
 
-          {shown.length === 0 && <p className="py-8 text-center text-sm text-gray-500">{FILTERS.find((f) => f.key === filter)?.empty}</p>}
+          {list.done && shown.length === 0 && (
+            <p className="py-8 text-center text-sm text-gray-500">{FILTERS.find((f) => f.key === filter)?.empty}</p>
+          )}
           <ul>
             {shown.map((p) => (
               <li key={p.id} className="relative flex min-h-12 items-center gap-2 border-b border-gray-200 text-sm">
@@ -256,6 +321,7 @@ function ReadingHome() {
               </li>
             ))}
           </ul>
+          <ListFooter list={list} shown={shown.length} />
         </section>
       )}
 
